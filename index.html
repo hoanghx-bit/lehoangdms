@@ -2129,7 +2129,20 @@
                 container.innerHTML = `<div style="text-align: center; color: var(--text-muted); padding: 40px; border-radius: 12px; background: #f8fafc; border: 1px dashed #cbd5e1;">Không có đơn hàng nào trong ngày đã chọn.</div>`;
                 return;
             }
+            let grandTotalPay = 0;
             filtered.forEach((order, index) => {
+                let orderRaw = 0;
+                if (order.items) {
+                    order.items.forEach(item => {
+                        orderRaw += item.tienHangGoc !== undefined ? item.tienHangGoc : (item.giaBan * item.qty);
+                    });
+                }
+                let orderDiscount = order.discount !== undefined ? order.discount : 0;
+                if (!orderDiscount && order.items) {
+                    orderDiscount = order.items.reduce((sum, it) => sum + (it.discount || 0), 0);
+                }
+                grandTotalPay += (orderRaw - orderDiscount);
+
                 let actionsHtml = '';
                 if (isHistoryEditMode) {
                     actionsHtml = `
@@ -2144,6 +2157,14 @@
                         ${actionsHtml}
                     </div>`;
             });
+
+            container.innerHTML += `
+                <div class="history-card history-grand-total-card" style="background: #eff6ff; border: 1px solid #bfdbfe;">
+                    <div class="history-text-body history-grand-total-body" style="display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 15px; color: #1d4ed8;">
+                        <span>Tổng tiền phải thu (${filtered.length} đơn)</span>
+                        <span>= ${formatDisplayNum(grandTotalPay)}</span>
+                    </div>
+                </div>`;
             safeCreateIcons();
         }
 
@@ -2353,7 +2374,12 @@
                 const body = card.querySelector('.history-text-body');
                 if (body) {
                     const copy = body.cloneNode(true);
-                    copy.style.cssText += ';padding:8px 10px;margin:0;background:#ffffff;color:#111827;border:1px solid #cbd5e1;border-radius:6px;width:100%;box-sizing:border-box;';
+                    const isGrandTotal = body.classList.contains('history-grand-total-body');
+                    if (isGrandTotal) {
+                        copy.style.cssText += ';padding:8px 10px;margin:0;background:#eff6ff;color:#1d4ed8;border:1px solid #93c5fd;border-radius:6px;width:100%;box-sizing:border-box;font-weight:700;';
+                    } else {
+                        copy.style.cssText += ';padding:8px 10px;margin:0;background:#ffffff;color:#111827;border:1px solid #cbd5e1;border-radius:6px;width:100%;box-sizing:border-box;';
+                    }
                     const printTable = copy.querySelector('.history-print-table');
                     if (printTable) {
                         printTable.style.width = '100%';
