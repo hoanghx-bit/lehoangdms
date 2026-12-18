@@ -1716,10 +1716,99 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             try { return localStorage.getItem(key); }
             catch (e) { return memoryStore[key] || null; }
         }
+        let __lastStorageAlert = 0;
         function safeSetItem(key, value) {
-            try { localStorage.setItem(key, value); }
-            catch (e) { memoryStore[key] = value; }
+            try { localStorage.setItem(key, value); return true; }
+            catch (e) {
+                memoryStore[key] = value;
+                const now = Date.now();
+                if (now - __lastStorageAlert > 30000) {
+                    __lastStorageAlert = now;
+                    setTimeout(() => alert('Cảnh báo: không ghi được dữ liệu vào bộ nhớ thiết bị (bộ nhớ đầy hoặc trình duyệt chặn lưu trữ). Dữ liệu chỉ còn tạm thời trong phiên này, hãy xuất Excel/sao lưu và giải phóng bộ nhớ.'), 0);
+                }
+                return false;
+            }
         }
+        function escHtml(v) {
+            return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+        }
+        function escJsArg(v) { return escHtml(JSON.stringify(String(v ?? ''))); }
+        const __dataWarnings = [];
+        function safeParse(key, fallback) {
+            const raw = safeGetItem(key);
+            if (raw === null || raw === undefined || raw === '') return fallback;
+            try {
+                const v = JSON.parse(raw);
+                if (v === null || typeof v !== 'object' || Array.isArray(v) !== Array.isArray(fallback)) throw new Error('Sai kiểu dữ liệu');
+                return v;
+            } catch (e) {
+                console.error('Dữ liệu cục bộ bị hỏng:', key, e);
+                try { localStorage.setItem('dms_corrupt_' + key + '_' + Date.now(), raw); } catch (_) {}
+                __dataWarnings.push(key);
+                return fallback;
+            }
+        }
+        function sanitizeOrders(arr) {
+            return (Array.isArray(arr) ? arr : []).filter(o => o && typeof o === 'object' && o.id !== undefined && o.id !== null).map(o => {
+                if (!Array.isArray(o.items)) o.items = [];
+                o.items = o.items.filter(it => it && typeof it === 'object');
+                return o;
+            });
+        }
+        function sanitizeInventory(arr) {
+            return (Array.isArray(arr) ? arr : []).filter(p => p && typeof p === 'object' && p.id !== undefined && p.id !== null);
+        }
+        function getPendingDeletes(kind) {
+            const all = safeParse('dms_pending_deletes', {});
+            return new Set((Array.isArray(all[kind]) ? all[kind] : []).map(String));
+        }
+        function setPendingDeletes(kind, set) {
+            const all = safeParse('dms_pending_deletes', {});
+            all[kind] = [...set];
+            safeSetItem('dms_pending_deletes', JSON.stringify(all));
+        }
+        function markPendingDelete(kind, id) { const s = getPendingDeletes(kind); s.add(String(id)); setPendingDeletes(kind, s); }
+        function clearPendingDelete(kind, id) { const s = getPendingDeletes(kind); if (s.delete(String(id))) setPendingDeletes(kind, s); }
+        window.clearPendingDelete = clearPendingDelete;
+        // Gộp dữ liệu cloud với dữ liệu local mà không làm mất dữ liệu local
+        function mergeCloudCollection(kind, local, cloud, fromCache) {
+            const syncedKey = kind === 'orders' ? 'dms_synced_order_ids' : 'dms_synced_product_ids';
+            const pend = getPendingDeletes(kind);
+            const synced = new Set(safeParse(syncedKey, []).map(String));
+            const idOf = x => String(x.id);
+            const cloudValid = (cloud || []).filter(x => x && typeof x === 'object' && x.id !== undefined && x.id !== null);
+            const cloudIds = new Set(cloudValid.map(idOf));
+            const toDelete = cloudValid.filter(x => pend.has(idOf(x))).map(idOf);
+            const merged = cloudValid.filter(x => !pend.has(idOf(x)));
+            const toUpload = [];
+            const serverEmpty = !fromCache && cloudValid.length === 0;
+            (local || []).forEach(item => {
+                if (!item || item.id === undefined || item.id === null) return;
+                const id = idOf(item);
+                if (cloudIds.has(id) || pend.has(id)) return;
+                if (fromCache) { merged.push(item); return; }
+                if (synced.has(id) && !serverEmpty) return; // đã bị xóa từ thiết bị khác
+                merged.push(item); toUpload.push(item);   // chỉ có ở local: giữ lại và đẩy lên cloud
+            });
+            if (!fromCache) {
+                safeSetItem(syncedKey, JSON.stringify([...cloudIds]));
+                let changed = false;
+                pend.forEach(id => { if (!cloudIds.has(id)) { pend.delete(id); changed = true; } });
+                if (changed) setPendingDeletes(kind, pend);
+            }
+            return { merged, toUpload, toDelete };
+        }
+        window.mergeCloudCollection = mergeCloudCollection;
+        window.reportSyncFailure = (function () {
+            let last = 0;
+            return function (what, e) {
+                console.error('Lỗi đồng bộ ' + what + ':', e);
+                const now = Date.now();
+                if (now - last < 20000) return;
+                last = now;
+                alert('Chưa đồng bộ được ' + what + ' lên cloud (' + ((e && (e.code || e.message)) || 'lỗi không xác định') + '). Dữ liệu vẫn được giữ trên thiết bị; hãy kiểm tra mạng/quyền truy cập Firestore rồi thử lại.');
+            };
+        })();
 
         function safeCreateIcons() {
             if (typeof lucide !== 'undefined' && lucide.createIcons) {
@@ -1727,9 +1816,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
         }
 
-        let inventoryData = JSON.parse(safeGetItem('dms_inventory')) || [];
-        let ordersData = JSON.parse(safeGetItem('dms_orders')) || [];
-        let targetsData = JSON.parse(safeGetItem('dms_targets')) || {}; 
+        let inventoryData = sanitizeInventory(safeParse('dms_inventory', []));
+        let ordersData = sanitizeOrders(safeParse('dms_orders', []));
+        let targetsData = safeParse('dms_targets', {});
         let tempItems = [];
         let editingOrderItems = [];
         let isHistoryEditMode = false;
@@ -1761,6 +1850,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         document.addEventListener("DOMContentLoaded", () => {
+            if (__dataWarnings.length) {
+                setTimeout(() => alert('Phát hiện dữ liệu cục bộ bị hỏng (' + __dataWarnings.join(', ') + '). Bản gốc bị hỏng đã được giữ lại trong bộ nhớ trình duyệt (khóa dms_corrupt_*) và ứng dụng sẽ khôi phục từ cloud nếu có kết nối.'), 300);
+            }
             cleanOldOrders();
             safeCreateIcons();
             const today = new Date().toISOString().split('T')[0];
@@ -1866,10 +1958,20 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!file) return;
             const reader = new FileReader();
             reader.onload = function(evt) {
-                const data = new Uint8Array(evt.target.result);
-                const workbook = XLSX.read(data, { type: 'array' });
-                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-                const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1 });
+                let rows;
+                try {
+                    const data = new Uint8Array(evt.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                    rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1 });
+                } catch (err) {
+                    console.error(err);
+                    e.target.value = '';
+                    return alert('Không đọc được file Excel. Dữ liệu kho hiện tại được giữ nguyên.');
+                }
+                const hasValidRows = rows.slice(2).some(r => r && r[1]);
+                if (!hasValidRows) { e.target.value = ''; return alert('File Excel không có dòng sản phẩm hợp lệ. Dữ liệu kho hiện tại được giữ nguyên.'); }
+                const previousIds = inventoryData.map(p => p.id);
                 const hasOosCol = !!(rows[1] && /hết/i.test(String(rows[1][8] || '')));
                 const isMarked = v => { const t = String(v == null ? '' : v).trim().toLowerCase(); return t !== '' && !['0','không','khong','no','false'].includes(t); };
                 const oosNames = new Set(inventoryData.filter(p => p.outOfStock).map(p => String(p.name).trim().toLowerCase()));
@@ -1889,9 +1991,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     }
                 }
                 sortInventory();
-                saveInventory();
+                previousIds.forEach(id => { markPendingDelete('inventory', id); if (window.deleteProductFromCloud) window.deleteProductFromCloud(id); });
+                saveInventory(true);
                 renderInventory();
                 updateProductSelect();
+                e.target.value = '';
                 alert("Đã upload dữ liệu kho thành công!");
             };
             reader.readAsArrayBuffer(file);
@@ -1944,16 +2048,16 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 tbody.innerHTML += `
                     <tr class="${item.outOfStock ? 'row-out-of-stock' : ''}">
                         <td>${index + 1}</td>
-                        <td><strong>${item.name}</strong>${item.outOfStock ? ' <span class="oos-badge">Hết hàng</span>' : ''}</td>
+                        <td><strong>${escHtml(item.name)}</strong>${item.outOfStock ? ' <span class="oos-badge">Hết hàng</span>' : ''}</td>
                         <td>${formatDisplayNum(item.qct)}</td>
                         <td>${formatDisplayNum(item.netLe)}</td>
                         <td>${formatDisplayNum(item.netThung)}</td>
                         <td>${formatDisplayNum(item.banLe)}</td>
                         <td>${formatDisplayNum(item.banThung)}</td>
                         <td class="inventory-action-col">
-                            <label class="oos-toggle" title="Tích nếu sản phẩm đã hết tồn kho"><input type="checkbox" class="oos-checkbox" ${item.outOfStock ? 'checked' : ''} onchange="toggleOutOfStock('${item.id}', this.checked)" aria-label="Hết tồn kho: ${String(item.name).replace(/"/g,'&quot;')}"> Hết hàng</label>
-                            <button class="btn btn-warning btn-sm icon-only-btn" onclick="openEditProductModal('${item.id}')" title="Sửa sản phẩm" aria-label="Sửa sản phẩm"><i data-lucide="pencil"></i></button>
-                            <button class="btn btn-danger btn-sm icon-only-btn" onclick="deleteProduct('${item.id}')" title="Xóa sản phẩm" aria-label="Xóa sản phẩm"><i data-lucide="trash-2"></i></button>
+                            <label class="oos-toggle" title="Tích nếu sản phẩm đã hết tồn kho"><input type="checkbox" class="oos-checkbox" ${item.outOfStock ? 'checked' : ''} onchange="toggleOutOfStock(${escJsArg(item.id)}, this.checked)" aria-label="Hết tồn kho: ${String(item.name).replace(/"/g,'&quot;')}"> Hết hàng</label>
+                            <button class="btn btn-warning btn-sm icon-only-btn" onclick="openEditProductModal(${escJsArg(item.id)})" title="Sửa sản phẩm" aria-label="Sửa sản phẩm"><i data-lucide="pencil"></i></button>
+                            <button class="btn btn-danger btn-sm icon-only-btn" onclick="deleteProduct(${escJsArg(item.id)})" title="Xóa sản phẩm" aria-label="Xóa sản phẩm"><i data-lucide="trash-2"></i></button>
                         </td>
                     </tr>`;
             });
@@ -1984,15 +2088,17 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             return false;
         }
 
-        function saveInventory() {
+        function saveInventory(pushAllToCloud = false) {
             sortInventory();
-            safeSetItem('dms_inventory', JSON.stringify(inventoryData));
-            if (window.saveInventoryToCloud) window.saveInventoryToCloud();
+            const ok = safeSetItem('dms_inventory', JSON.stringify(inventoryData));
+            if (pushAllToCloud && window.saveInventoryToCloud) window.saveInventoryToCloud();
+            return ok;
         }
 
         function deleteProduct(id) {
             if (confirm("Xóa sản phẩm này khỏi kho?")) {
                 inventoryData = inventoryData.filter(p => p.id != id);
+                markPendingDelete('inventory', id);
                 saveInventory();
                 renderInventory();
                 updateProductSelect();
@@ -2063,7 +2169,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const select = document.getElementById('order-product');
             select.innerHTML = '<option value="">-- Chọn sản phẩm từ kho --</option>';
             inventoryData.forEach(item => {
-                select.innerHTML += `<option value="${item.id}">${item.name}${item.outOfStock ? ' (Hết hàng)' : ''}</option>`;
+                select.innerHTML += `<option value="${escHtml(item.id)}">${escHtml(item.name)}${item.outOfStock ? ' (Hết hàng)' : ''}</option>`;
             });
         }
 
@@ -2112,7 +2218,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 totalDiff += item.chenhLech;
                 tbody.innerHTML += `
                     <tr>
-                        <td><strong>${item.productName}</strong> ${item.color ? `<small style="color:var(--text-muted);">(${item.color})</small>` : ''}</td>
+                        <td><strong>${escHtml(item.productName)}</strong> ${item.color ? `<small style="color:var(--text-muted);">(${escHtml(item.color)})</small>` : ''}</td>
                         <td>${formatDisplayNum(item.qty)} ${item.unit}</td>
                         <td>${formatDisplayNum(item.giaBan)}</td>
                         <td>${formatDisplayNum(item.giaNet)}</td>
@@ -2221,12 +2327,12 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!found && cleanName) {
                 const nameMatches = customersData.filter(c => String(c.name || '').trim().toLowerCase() === cleanName.toLowerCase());
                 if (nameMatches.length === 1) found = nameMatches[0];
-                else if (nameMatches.length > 1) return cleanName;
+                else if (nameMatches.length > 1) return escHtml(cleanName);
             }
             if (found && found.address && found.address.trim() !== '') {
-                return `${found.name}, <i>${found.address.trim()}</i>`;
+                return `${escHtml(found.name)}, <i>${escHtml(found.address.trim())}</i>`;
             }
-            return cleanName || (found ? found.name : '');
+            return escHtml(cleanName || (found ? found.name : ''));
         }
 
         function generateOrderHtml(order, index) {
@@ -2238,11 +2344,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 let qtyFormatted = formatDisplayNum(item.qty);
                 let unitName = (item.unit === 'Thùng' || item.unit === 'T') ? 'T' : item.unit.toLowerCase();
                 let unitStr = unitName === 'T' ? `${qtyFormatted}T` : `${qtyFormatted} ${unitName}`;
-                let colorStr = item.color ? ` (${item.color})` : '';
+                let colorStr = item.color ? ` (${escHtml(item.color)})` : '';
                 let lineTotal = item.tienHangGoc !== undefined ? item.tienHangGoc : (item.giaBan * item.qty);
                 totalRaw += lineTotal;
                 html += `<tr>
-                    <td class="col-name" style="padding: 2px 8px 2px 0; border: none; text-align: left;">${item.productName}${colorStr}</td>
+                    <td class="col-name" style="padding: 2px 8px 2px 0; border: none; text-align: left;">${escHtml(item.productName)}${colorStr}</td>
                     <td class="col-qty" style="padding: 2px 8px; border: none; text-align: left; white-space: nowrap;">${unitStr}</td>
                     <td class="col-eq" style="padding: 2px 4px; border: none; text-align: center;">=</td>
                     <td class="col-total" style="padding: 2px 0 2px 8px; border: none; text-align: right; white-space: nowrap; font-weight: 600;">${formatDisplayNum(lineTotal)}</td>
@@ -2282,7 +2388,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (order.orderNote) {
                 html += `<tr>
                     <td colspan="4" style="padding: 6px 0 0 0; border: none; text-align: left; font-weight: bold; color: #0f172a;">
-                        * Ghi chú: ${order.orderNote}
+                        * Ghi chú: ${escHtml(order.orderNote)}
                     </td>
                 </tr>`;
             }
@@ -2336,8 +2442,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 if (isHistoryEditMode) {
                     actionsHtml = `
                         <div style="margin-top: 12px; text-align: right; border-top: 1px dashed var(--border-color); padding-top: 12px;">
-                            <button class="btn btn-warning btn-sm icon-only-btn" onclick="openEditOrderModal(${order.id})" title="Sửa đơn hàng" aria-label="Sửa đơn hàng"><i data-lucide="pencil"></i></button>
-                            <button class="btn btn-danger btn-sm icon-only-btn" onclick="deleteOrder(${order.id})" title="Xóa đơn hàng" aria-label="Xóa đơn hàng"><i data-lucide="trash-2"></i></button>
+                            <button class="btn btn-warning btn-sm icon-only-btn" onclick="openEditOrderModal(${escJsArg(order.id)})" title="Sửa đơn hàng" aria-label="Sửa đơn hàng"><i data-lucide="pencil"></i></button>
+                            <button class="btn btn-danger btn-sm icon-only-btn" onclick="deleteOrder(${escJsArg(order.id)})" title="Xóa đơn hàng" aria-label="Xóa đơn hàng"><i data-lucide="trash-2"></i></button>
                         </div>`;
                 }
                 container.innerHTML += `
@@ -2360,6 +2466,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function deleteOrder(orderId) {
             if (confirm("Bạn có chắc chắn muốn xóa đơn hàng này không?")) {
                 ordersData = ordersData.filter(o => o.id != orderId);
+                markPendingDelete('orders', orderId);
                 safeSetItem('dms_orders', JSON.stringify(ordersData));
                 renderHistory();
                 renderStats();
@@ -2380,7 +2487,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             editingOrderItems = JSON.parse(JSON.stringify(order.items));
             renderEditOrderTable();
             const addSel = document.getElementById('edit-add-product'); addSel.innerHTML = '<option value="">-- Chọn sản phẩm --</option>';
-            inventoryData.forEach(p => addSel.insertAdjacentHTML('beforeend', `<option value="${p.id}">${p.name}${p.outOfStock ? ' (Hết hàng)' : ''}</option>`));
+            inventoryData.forEach(p => addSel.insertAdjacentHTML('beforeend', `<option value="${escHtml(p.id)}">${escHtml(p.name)}${p.outOfStock ? ' (Hết hàng)' : ''}</option>`));
             document.getElementById('edit-add-qty').value = 1; document.getElementById('edit-add-price').value = ''; document.getElementById('edit-add-color').value = '';
             document.getElementById('edit-order-modal').classList.add('active');
         }
@@ -2395,7 +2502,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             editingOrderItems.forEach((item, idx) => {
                 tbody.innerHTML += `
                     <tr>
-                        <td><strong>${item.productName}</strong></td>
+                        <td><strong>${escHtml(item.productName)}</strong></td>
                         <td><input type="number" class="form-control" value="${item.qty}" min="0.1" step="any" onchange="updateEditItem(${idx}, 'qty', this.value)"></td>
                         <td>
                             <select class="form-control" onchange="updateEditItem(${idx}, 'unit', this.value)">
@@ -2410,7 +2517,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                                    onchange="updateEditItem(${idx}, 'giaBan', this.value)" 
                                    style="font-weight: 600; color: var(--primary);">
                         </td>
-                        <td><input type="text" class="form-control" value="${item.color || ''}" onchange="updateEditItem(${idx}, 'color', this.value)"></td>
+                        <td><input type="text" class="form-control" value="${escHtml(item.color || '')}" onchange="updateEditItem(${idx}, 'color', this.value)"></td>
                         <td><button class="btn btn-danger btn-sm" onclick="removeEditItem(${idx})"><i data-lucide="x"></i></button></td>
                     </tr>`;
             });
@@ -2501,14 +2608,15 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 order.totalPay = totalRaw - discount;
                 order.totalDiff = totalDiff - discount;
                 cleanOldOrders();
-                safeSetItem('dms_orders', JSON.stringify(ordersData));
+                const persisted = safeSetItem('dms_orders', JSON.stringify(ordersData));
                 closeEditOrderModal();
                 renderHistory();
                 renderStats();
                 renderCurrentMonthDiff();
                 if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
                 if (window.saveOrderToCloud) window.saveOrderToCloud(order);
-                alert("Đã cập nhật đơn hàng thành công!");
+                if (persisted) alert("Đã cập nhật đơn hàng thành công!");
+                else alert("Đơn hàng đã sửa trong phiên này nhưng CHƯA lưu được vào bộ nhớ thiết bị. Vui lòng giải phóng bộ nhớ rồi lưu lại.");
             }
         }
 
@@ -2710,7 +2818,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         <td style="text-align: center; padding: 12px 6px;">${stt++}</td>
                         <td style="text-align: left; white-space: normal; padding: 12px 6px 12px 8px;">
                             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                                <strong><span class="stats-name-text">${sp.name}</span></strong>
+                                <strong><span class="stats-name-text">${escHtml(sp.name)}</span></strong>
                                 <button class="stats-edit-btn" onclick="promptEditStatsName(this)"><i data-lucide="edit-2" style="width:14px;height:14px;"></i></button>
                             </div>
                         </td>
@@ -3017,7 +3125,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         : (v.cartonQty ? `${formatDisplayNum(v.cartonQty)} T` : 'Thiếu QC/T');
                     return { name, equivalent, detail, hasUnknownPack: v.hasUnknownPack };
                 }).sort((a,b) => b.equivalent - a.equivalent).slice(0,10);
-                bestBody.innerHTML = top.length ? top.map((v,i)=>`<tr><td>${i+1}</td><td><strong>${v.name}</strong></td><td>${v.detail}${v.hasUnknownPack && v.equivalent > 0 ? '<div class="best-selling-detail">Có dòng lẻ chưa quy đổi do thiếu QC/T</div>' : ''}</td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;color:#94a3b8">Chưa có dữ liệu bán trong tháng này.</td></tr>';
+                bestBody.innerHTML = top.length ? top.map((v,i)=>`<tr><td>${i+1}</td><td><strong>${escHtml(v.name)}</strong></td><td>${v.detail}${v.hasUnknownPack && v.equivalent > 0 ? '<div class="best-selling-detail">Có dòng lẻ chưa quy đổi do thiếu QC/T</div>' : ''}</td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center;color:#94a3b8">Chưa có dữ liệu bán trong tháng này.</td></tr>';
             }
 
             const topCustBody = document.getElementById('top-customers-body');
@@ -3054,8 +3162,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     .slice(0, 10);
                 topCustBody.innerHTML = topCust.length
                     ? topCust.map((v, i) => {
-                        const addr = v.address ? ` <span class="top-customer-address">(${v.address})</span>` : '';
-                        return `<tr><td>${i + 1}</td><td><strong>${v.name}</strong>${addr}</td><td><strong>${formatDisplayNum(v.total)} đ</strong></td><td>${v.orders}</td></tr>`;
+                        const addr = v.address ? ` <span class="top-customer-address">(${escHtml(v.address)})</span>` : '';
+                        return `<tr><td>${i + 1}</td><td><strong>${escHtml(v.name)}</strong>${addr}</td><td><strong>${formatDisplayNum(v.total)} đ</strong></td><td>${v.orders}</td></tr>`;
                     }).join('')
                     : '<tr><td colspan="4" style="text-align:center;color:#94a3b8">Chưa có dữ liệu bán trong tháng này.</td></tr>';
             }
@@ -3063,7 +3171,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         // Customer directory and visit routes
-        let customersData = JSON.parse(safeGetItem('dms_customers') || '[]');
+        let customersData = safeParse('dms_customers', []).filter(c => c && typeof c === 'object');
         function customerIdOf(c) { return c?.id ?? c?.customerId ?? c?.customer_id ?? c?._firestoreDocId ?? c?.uid ?? null; }
         let currentPosition = null;
         let currentVisitCustomerId = null;
@@ -3298,7 +3406,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const filter=document.getElementById('customer-day-filter');
             if(filter && !filter.dataset.initialized){filter.value='today';filter.dataset.initialized='1';}
             const rows=customerRowsForFilter(filter ? filter.value : 'today');
-            list.innerHTML=rows.length?rows.map(c=>`<button type="button" class="customer-tile ${c.distance<=100?'near':''}" onclick="openCustomerDetail('${customerHtmlEscape(c.id)}')" aria-label="Mở chi tiết ${customerHtmlEscape(c.name)}">
+            list.innerHTML=rows.length?rows.map(c=>`<button type="button" class="customer-tile ${c.distance<=100?'near':''}" onclick="openCustomerDetail(${escJsArg(c.id)})" aria-label="Mở chi tiết ${customerHtmlEscape(c.name)}">
                 <span class="customer-tile-top"><strong>${customerHtmlEscape(c.name)}</strong><i data-lucide="chevron-right"></i></span>
                 <span class="customer-tile-address">${customerHtmlEscape(c.address||'Chưa có địa chỉ')}</span>
                 <span class="customer-tile-meta"><span><i data-lucide="calendar-days"></i> Tuyến ${Number.isFinite(c.day)?('Thứ '+(c.day===6?'7':c.day+1)):'chưa đặt'}</span><span><i data-lucide="map-pin"></i> ${Number.isFinite(c.distance)?(c.distance<1000?Math.round(c.distance)+' m':(c.distance/1000).toFixed(1)+' km'):'Chưa có khoảng cách'}</span></span>
@@ -3388,12 +3496,12 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 const buttonTitle=hasOrder?'Khách đã có đơn ngày '+selectedDate:(visited?'Đã viếng thăm ngày '+selectedDate:'Viếng thăm khách hàng');
                 return `<div class="customer-row ${c.distance<=100?'near':''}">
                     <div style="min-width:0;flex:1">
-                        <strong>${c.name}</strong>
-                        <div class="customer-meta">${c.address||'Chưa có địa chỉ'}${c.phone?' · '+c.phone:''}</div>
+                        <strong>${escHtml(c.name)}</strong>
+                        <div class="customer-meta">${escHtml(c.address||'Chưa có địa chỉ')}${c.phone?' · '+escHtml(c.phone):''}</div>
                         <div class="customer-month-sales"><i data-lucide="wallet"></i><span>DS: <strong>${formatDisplayNum(getCustomerMonthSales(c))}</strong></span></div>
                         <div class="customer-meta">Tuyến: ${Number.isFinite(c.day)?('Thứ '+(c.day===6?'7':c.day+1)):'Chưa đặt ngày'} · ${Number.isFinite(c.distance)?(c.distance<1000?Math.round(c.distance)+' m':(c.distance/1000).toFixed(1)+' km'):'Chưa có khoảng cách'} ${c.distance<=100?' · GẦN VỊ TRÍ HIỆN TẠI':''}</div>
                     </div>
-                    <button class="btn ${buttonClass} btn-sm visit-icon-btn" title="${buttonTitle}" aria-label="${buttonTitle}" onclick="visitCustomer('${c.id}')">
+                    <button class="btn ${buttonClass} btn-sm visit-icon-btn" title="${buttonTitle}" aria-label="${buttonTitle}" onclick="visitCustomer(${escJsArg(c.id)})">
                         <i data-lucide="${buttonIcon}"></i>
                     </button>
                 </div>`;
@@ -3417,7 +3525,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const customer = customersData.find(c => String(customerIdOf(c)) === String(id) || String(c._firestoreDocId || '') === String(id));
             if(!customer || !confirm('Xóa khách hàng “' + customer.name + '”?')) return;
             const status = document.getElementById('customer-sync-status');
-            const tombstones = new Set(JSON.parse(safeGetItem('dms_deleted_customer_ids') || '[]').map(String));
+            const tombstones = new Set(safeParse('dms_deleted_customer_ids', []).map(String));
             tombstones.add(String(id));
             if (customerIdOf(customer) != null) tombstones.add(String(customerIdOf(customer)));
             if (customer._firestoreDocId) tombstones.add(String(customer._firestoreDocId));
@@ -3429,6 +3537,10 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (status) { status.textContent = 'Đang xóa khách hàng trên Firestore…'; status.style.color = '#64748b'; }
             if (window.deleteCustomerFromCloud) {
                 const ok = await window.deleteCustomerFromCloud(customerIdOf(customer) ?? id, customer._firestoreDocId);
+                if (ok === 'pending') {
+                    if (status) { status.textContent = 'Đã xóa khách trên thiết bị; chưa xác nhận được với Firestore (offline/mạng yếu). Dấu xóa cục bộ được giữ để không bị khôi phục nhầm.'; status.style.color = '#b45309'; }
+                    return;
+                }
                 if (!ok) {
                     if (status) { status.textContent = 'Đã ẩn khách tại thiết bị nhưng Firestore chưa cho phép xóa. Kiểm tra Security Rules (delete) hoặc quyền đăng nhập.'; status.style.color = '#b45309'; }
                     return;
@@ -3454,190 +3566,232 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
     </script>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/12.18.0/firebase-app.js";
-        import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.18.0/firebase-analytics.js";
-        import { getFirestore, collection, onSnapshot, doc, setDoc, deleteDoc, Timestamp, query, where, getDocs, getDoc } from "https://www.gstatic.com/firebasejs/12.18.0/firebase-firestore.js";
-
+        const FB = "https://www.gstatic.com/firebasejs/12.18.0/";
         const firebaseConfig = {
             apiKey: "AIzaSyD1WARwdmeVWv4RptGX_ViXaTZfoYtXWm0", authDomain: "dms-pro-19191.firebaseapp.com",
             projectId: "dms-pro-19191", storageBucket: "dms-pro-19191.firebasestorage.app",
             messagingSenderId: "297081478934", appId: "1:297081478934:web:3b116788a534307a187a37", measurementId: "G-R740TXLRFQ"
         };
+        let fbStarted = false, fbStarting = false;
 
-        try {
-            const app = initializeApp(firebaseConfig);
-            const analytics = getAnalytics(app);
-            const db = getFirestore(app);
+        async function startFirebase() {
+            if (fbStarted || fbStarting) return;
+            fbStarting = true;
+            try {
+                const [appMod, fsMod] = await Promise.all([import(FB + "firebase-app.js"), import(FB + "firebase-firestore.js")]);
+                const { initializeApp, getApp } = appMod;
+                const { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, onSnapshot, doc, setDoc, deleteDoc, query, where, getDocs } = fsMod;
+                let app;
+                try { app = initializeApp(firebaseConfig); } catch (e) { app = getApp(); }
+                import(FB + "firebase-analytics.js").then(m => { try { m.getAnalytics(app); } catch (_) {} }).catch(() => {});
+                let db;
+                try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+                catch (e) { db = getFirestore(app); }
 
-            async function autoCleanFirestoreOldOrders() {
-                try {
-                    const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-                    const cutoffDate = oneYearAgo.toISOString().split('T')[0];
-                    const q = query(collection(db, "orders"), where("date", "<", cutoffDate));
-                    const querySnapshot = await getDocs(q);
-                    querySnapshot.forEach(async (document) => { await deleteDoc(doc(db, "orders", document.id)); });
-                } catch (e) { console.warn("Lỗi khi tự động dọn dẹp đơn cũ trên Firestore:", e); }
-            }
-
-            autoCleanFirestoreOldOrders();
-
-            onSnapshot(collection(db, "inventory"), (snapshot) => {
-                const cloudInventory = [];
-                snapshot.forEach((doc) => { cloudInventory.push(doc.data()); });
-                if (cloudInventory.length > 0) {
-                    inventoryData = cloudInventory; sortInventory();
-                    safeSetItem('dms_inventory', JSON.stringify(inventoryData));
-                    renderInventory(); updateProductSelect();
+                // Ghi lên cloud: trả về true (đã xác nhận) | 'pending' (chờ mạng) | false (lỗi)
+                function cloudWrite(what, makePromise, onOk) {
+                    return new Promise(resolve => {
+                        let settled = false;
+                        const timer = setTimeout(() => { if (!settled) { settled = true; resolve('pending'); } }, 10000);
+                        let p;
+                        try { p = makePromise(); } catch (e) { clearTimeout(timer); window.reportSyncFailure(what, e); return resolve(false); }
+                        p.then(() => {
+                            if (onOk) { try { onOk(); } catch (_) {} }
+                            if (!settled) { settled = true; clearTimeout(timer); resolve(true); }
+                        }).catch(e => {
+                            window.reportSyncFailure(what, e);
+                            if (!settled) { settled = true; clearTimeout(timer); resolve(false); }
+                        });
+                    });
                 }
-            }, (error) => console.warn("Firestore offline mode active"));
 
-            onSnapshot(collection(db, "orders"), (snapshot) => {
-                const cloudOrders = [];
-                snapshot.forEach((doc) => { cloudOrders.push(doc.data()); });
-                if (cloudOrders.length > 0) {
-                    ordersData = cloudOrders; cleanOldOrders();
-                    safeSetItem('dms_orders', JSON.stringify(ordersData));
-                    renderHistory(); renderStats(); renderCurrentMonthDiff();
-                    if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
+                async function autoCleanFirestoreOldOrders() {
+                    try {
+                        const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+                        const cutoffDate = oneYearAgo.toISOString().split('T')[0];
+                        const q = query(collection(db, "orders"), where("date", "<", cutoffDate));
+                        const querySnapshot = await getDocs(q);
+                        const tasks = [];
+                        querySnapshot.forEach(document => { tasks.push(deleteDoc(doc(db, "orders", document.id))); });
+                        await Promise.allSettled(tasks);
+                    } catch (e) { console.warn("Lỗi khi tự động dọn dẹp đơn cũ trên Firestore:", e); }
                 }
-            }, (error) => console.warn("Firestore offline mode active"));
+                autoCleanFirestoreOldOrders();
 
-            window.saveInventoryToCloud = async function() {
-                try { for (const item of inventoryData) { await setDoc(doc(db, "inventory", String(item.id)), item); } } catch(e) {}
-            };
-            window.saveProductItemToCloud = async function(item) { try { await setDoc(doc(db, "inventory", String(item.id)), item); } catch(e) {} };
-            window.saveOrderToCloud = async function(newOrder) { try { await setDoc(doc(db, "orders", String(newOrder.id)), newOrder); } catch(e) {} };
-            window.deleteOrderFromCloud = async function(orderId) { try { await deleteDoc(doc(db, "orders", String(orderId))); } catch(e) {} };
-            window.deleteProductFromCloud = async function(productId) { try { await deleteDoc(doc(db, "inventory", String(productId))); } catch(e) {} };
-            window.saveTargetToCloud = async function(monthKey, targetObj) { try { await setDoc(doc(db, "targets", monthKey), { month: monthKey, ...targetObj }); } catch(e) {} };
+                const listenOpts = { includeMetadataChanges: true };
 
-            const customerStatus = () => document.getElementById("customer-sync-status");
-            const customerKey = value => String(value ?? "").trim();
-            async function readCloudDeletedCustomerIds() {
-                const deleted = new Set(JSON.parse(safeGetItem("dms_deleted_customer_ids") || "[]").map(String));
-                const markers = await getDocs(collection(db, "deletedCustomers"));
-                markers.forEach(marker => {
-                    const data = marker.data() || {};
-                    deleted.add(String(data.id ?? marker.id));
-                    deleted.add(String(marker.id));
+                onSnapshot(collection(db, "inventory"), listenOpts, (snapshot) => {
+                    try {
+                        const fromCache = snapshot.metadata.fromCache;
+                        if (fromCache && snapshot.empty) return;
+                        const cloud = []; snapshot.forEach(d => cloud.push(d.data()));
+                        const r = mergeCloudCollection('inventory', inventoryData, cloud, fromCache);
+                        r.toUpload.forEach(item => cloudWrite('sản phẩm', () => setDoc(doc(db, "inventory", String(item.id)), item)));
+                        r.toDelete.forEach(id => cloudWrite('sản phẩm', () => deleteDoc(doc(db, "inventory", String(id))), () => clearPendingDelete('inventory', id)));
+                        const merged = sanitizeInventory(r.merged);
+                        const before = JSON.stringify(inventoryData);
+                        inventoryData = merged; sortInventory();
+                        if (JSON.stringify(inventoryData) !== before) {
+                            safeSetItem('dms_inventory', JSON.stringify(inventoryData));
+                            renderInventory(); updateProductSelect();
+                        }
+                    } catch (e) { console.error("Lỗi đồng bộ kho:", e); }
+                }, (error) => console.warn("Firestore offline mode active"));
+
+                onSnapshot(collection(db, "orders"), listenOpts, (snapshot) => {
+                    try {
+                        const fromCache = snapshot.metadata.fromCache;
+                        if (fromCache && snapshot.empty) return;
+                        const cloud = []; snapshot.forEach(d => cloud.push(d.data()));
+                        const r = mergeCloudCollection('orders', ordersData, cloud, fromCache);
+                        r.toUpload.forEach(o => cloudWrite('đơn hàng', () => setDoc(doc(db, "orders", String(o.id)), o)));
+                        r.toDelete.forEach(id => cloudWrite('đơn hàng', () => deleteDoc(doc(db, "orders", String(id))), () => clearPendingDelete('orders', id)));
+                        const before = JSON.stringify(ordersData);
+                        ordersData = sanitizeOrders(r.merged); cleanOldOrders();
+                        if (JSON.stringify(ordersData) !== before) {
+                            safeSetItem('dms_orders', JSON.stringify(ordersData));
+                            renderHistory(); renderStats(); renderCurrentMonthDiff();
+                            if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
+                        }
+                    } catch (e) { console.error("Lỗi đồng bộ đơn hàng:", e); }
+                }, (error) => console.warn("Firestore offline mode active"));
+
+                window.saveInventoryToCloud = function() {
+                    return Promise.all(inventoryData.map(item => cloudWrite('kho hàng', () => setDoc(doc(db, "inventory", String(item.id)), item))));
+                };
+                window.saveProductItemToCloud = function(item) { return cloudWrite('sản phẩm', () => setDoc(doc(db, "inventory", String(item.id)), item)); };
+                window.saveOrderToCloud = function(newOrder) { return cloudWrite('đơn hàng', () => setDoc(doc(db, "orders", String(newOrder.id)), newOrder)); };
+                window.deleteOrderFromCloud = function(orderId) { return cloudWrite('việc xóa đơn hàng', () => deleteDoc(doc(db, "orders", String(orderId))), () => clearPendingDelete('orders', orderId)); };
+                window.deleteProductFromCloud = function(productId) { return cloudWrite('việc xóa sản phẩm', () => deleteDoc(doc(db, "inventory", String(productId))), () => clearPendingDelete('inventory', productId)); };
+                window.saveTargetToCloud = function(monthKey, targetObj) { return cloudWrite('mục tiêu', () => setDoc(doc(db, "targets", monthKey), { month: monthKey, ...targetObj })); };
+
+                const customerStatus = () => document.getElementById("customer-sync-status");
+                const customerKey = value => String(value ?? "").trim();
+                async function readCloudDeletedCustomerIds() {
+                    const deleted = new Set(safeParse("dms_deleted_customer_ids", []).map(String));
+                    try {
+                        const markers = await getDocs(collection(db, "deletedCustomers"));
+                        markers.forEach(marker => {
+                            const data = marker.data() || {};
+                            deleted.add(String(data.id ?? marker.id));
+                            deleted.add(String(marker.id));
+                        });
+                        safeSetItem("dms_deleted_customer_ids", JSON.stringify([...deleted]));
+                    } catch (e) { console.warn("Không đọc được dấu xóa khách hàng, dùng dữ liệu cục bộ:", e); }
+                    return deleted;
+                }
+
+                onSnapshot(collection(db, "customers"), listenOpts, async (snapshot) => {
+                    try {
+                        const fromCache = snapshot.metadata.fromCache;
+                        if (fromCache && snapshot.empty) return;
+                        const deletedIds = await readCloudDeletedCustomerIds();
+                        const cloudCustomers = [];
+                        snapshot.forEach((d) => {
+                            const data = d.data() || {};
+                            const customerId = customerKey(data.id ?? data.customerId ?? data.customer_id ?? d.id);
+                            if (!deletedIds.has(customerId) && !deletedIds.has(customerKey(d.id))) {
+                                cloudCustomers.push({ ...data, id: data.id ?? data.customerId ?? data.customer_id ?? d.id, _firestoreDocId: d.id });
+                            }
+                        });
+                        const localCustomers = safeParse("dms_customers", []).filter(c => c && typeof c === 'object' && !deletedIds.has(customerKey(c.id)));
+                        const cloudIds = new Set(cloudCustomers.map(c => customerKey(c.id)));
+                        const localOnly = localCustomers.filter(c => !cloudIds.has(customerKey(c.id)) && !deletedIds.has(customerKey(c.id)));
+                        for (const c of localOnly) {
+                            if (!fromCache) setDoc(doc(db, "customers", String(c.id)), c).catch(e => console.warn("Chưa đẩy được khách hàng local lên cloud:", e));
+                            cloudCustomers.push({ ...c, _firestoreDocId: String(c.id) });
+                        }
+                        const before = JSON.stringify(customersData);
+                        customersData = cloudCustomers;
+                        if (JSON.stringify(customersData) !== before) safeSetItem("dms_customers", JSON.stringify(customersData));
+                        const status = customerStatus();
+                        if (status) {
+                            status.textContent = (fromCache ? "Đang dùng dữ liệu lưu trên thiết bị (chưa xác nhận với Firestore) · " : "Đã kết nối Firestore · ") + customersData.length + " khách hàng";
+                            status.style.color = fromCache ? "#b45309" : "#15803d";
+                        }
+                        if (JSON.stringify(customersData) !== before) { renderCustomers(); renderOrderCustomerVisits(); }
+                    } catch (e) {
+                        console.warn("Lỗi đồng bộ danh bạ khách hàng:", e);
+                        const status = customerStatus();
+                        if (status) { status.textContent = "Chưa đồng bộ được danh bạ Firestore: " + (e?.code || "kiểm tra mạng/quyền truy cập"); status.style.color = "#b45309"; }
+                    }
+                }, (error) => {
+                    console.warn("Firestore customer sync offline:", error);
+                    const status = customerStatus();
+                    if (status) { status.textContent = "Firestore chưa kết nối: " + (error?.code || "kiểm tra mạng/quyền truy cập"); status.style.color = "#b45309"; }
                 });
-                safeSetItem("dms_deleted_customer_ids", JSON.stringify([...deleted]));
-                return deleted;
-            }
 
-            onSnapshot(collection(db, "customers"), async (snapshot) => {
-                try {
-                    const deletedIds = await readCloudDeletedCustomerIds();
-                    const cloudCustomers = [];
+                window.saveCustomerToCloud = async function(customer) {
+                    const status = customerStatus();
+                    try {
+                        const deletedIds = safeParse("dms_deleted_customer_ids", []).map(String).filter(x => x !== customerKey(customer.id));
+                        safeSetItem("dms_deleted_customer_ids", JSON.stringify(deletedIds));
+                        const result = await cloudWrite('khách hàng', async () => {
+                            await deleteDoc(doc(db, "deletedCustomers", String(customer.id))).catch(() => {});
+                            await setDoc(doc(db, "customers", String(customer.id)), customer);
+                        });
+                        if (status) {
+                            if (result === true) { status.textContent = "Đã lưu khách hàng lên Firestore."; status.style.color = "#15803d"; }
+                            else if (result === 'pending') { status.textContent = "Đã lưu trên thiết bị; chưa xác nhận được với Firestore (mạng yếu/offline), sẽ tự đồng bộ khi có mạng."; status.style.color = "#b45309"; }
+                            else { status.textContent = "Lưu trên thiết bị thành công nhưng Firestore bị lỗi. Kiểm tra mạng/quyền truy cập."; status.style.color = "#b45309"; }
+                        }
+                        return result === true;
+                    } catch (e) {
+                        console.error("Không lưu được khách hàng lên Firestore:", e);
+                        if (status) { status.textContent = "Lưu trên thiết bị thành công nhưng Firestore bị lỗi: " + (e?.code || "kiểm tra mạng/quyền truy cập"); status.style.color = "#b45309"; }
+                        return false;
+                    }
+                };
+
+                window.deleteCustomerFromCloud = async function(customerId, firestoreDocId) {
+                    const id = customerKey(customerId);
+                    const result = await cloudWrite('việc xóa khách hàng', async () => {
+                        await setDoc(doc(db, "deletedCustomers", id), { id, firestoreDocId: firestoreDocId || id, deletedAt: new Date().toISOString() });
+                        const idsToDelete = new Set([id]);
+                        if (firestoreDocId) idsToDelete.add(String(firestoreDocId));
+                        const allCustomers = await getDocs(collection(db, "customers"));
+                        allCustomers.forEach(d => {
+                            const data = d.data() || {};
+                            const identifiers = [d.id, data.id, data.customerId, data.customer_id, data.uid].filter(v => v !== undefined && v !== null).map(customerKey);
+                            const numericId = Number(id);
+                            if (identifiers.includes(id) || (Number.isFinite(numericId) && identifiers.includes(customerKey(numericId))) || (firestoreDocId && customerKey(d.id) === customerKey(firestoreDocId))) {
+                                idsToDelete.add(d.id);
+                            }
+                        });
+                        for (const docId of idsToDelete) await deleteDoc(doc(db, "customers", docId));
+                    });
+                    return result;
+                };
+
+                onSnapshot(collection(db, "targets"), (snapshot) => {
+                    const cloudTargets = {};
                     snapshot.forEach((d) => {
-                        const data = d.data() || {};
-                        const customerId = customerKey(data.id ?? data.customerId ?? data.customer_id ?? d.id);
-                        if (!deletedIds.has(customerId) && !deletedIds.has(customerKey(d.id))) {
-                            cloudCustomers.push({ ...data, id: data.id ?? data.customerId ?? data.customer_id ?? d.id, _firestoreDocId: d.id });
+                        const data = d.data(); const key = data.month || d.id;
+                        if (key) {
+                            const localLevel = targetsData[key]?.targetLevel;
+                            const cloudLevel = Number(data.targetLevel);
+                            const level = [80, 100, 115].includes(cloudLevel)
+                                ? cloudLevel
+                                : ([80, 100, 115].includes(Number(localLevel)) ? Number(localLevel) : 100);
+                            cloudTargets[key] = { khoan: data.khoan || 0, dmsInput: data.dmsInput || 0, targetLevel: level };
                         }
                     });
-                    const localCustomers = JSON.parse(safeGetItem("dms_customers") || "[]")
-                        .filter(c => !deletedIds.has(customerKey(c.id)));
-                    const cloudIds = new Set(cloudCustomers.map(c => customerKey(c.id)));
-                    const localOnly = localCustomers.filter(c => !cloudIds.has(customerKey(c.id)) && !deletedIds.has(customerKey(c.id)));
-                    for (const c of localOnly) {
-                        await setDoc(doc(db, "customers", String(c.id)), c);
-                        cloudCustomers.push({ ...c, _firestoreDocId: String(c.id) });
+                    if (Object.keys(cloudTargets).length > 0) {
+                        targetsData = { ...targetsData, ...cloudTargets };
+                        safeSetItem('dms_targets', JSON.stringify(targetsData));
+                        if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
                     }
-                    customersData = cloudCustomers;
-                    safeSetItem("dms_customers", JSON.stringify(customersData));
-                    const status = customerStatus();
-                    if (status) { status.textContent = "Đã kết nối Firestore · " + customersData.length + " khách hàng"; status.style.color = "#15803d"; }
-                    renderCustomers(); renderOrderCustomerVisits();
-                } catch (e) {
-                    console.warn("Lỗi đồng bộ danh bạ khách hàng:", e);
-                    const status = customerStatus();
-                    if (status) { status.textContent = "Chưa đồng bộ được danh bạ Firestore: " + (e?.code || "kiểm tra mạng/quyền truy cập"); status.style.color = "#b45309"; }
-                }
-            }, (error) => {
-                console.warn("Firestore customer sync offline:", error);
-                const status = customerStatus();
-                if (status) { status.textContent = "Firestore chưa kết nối: " + (error?.code || "kiểm tra mạng/quyền truy cập"); status.style.color = "#b45309"; }
-            });
+                }, (error) => console.warn("Firestore targets offline"));
 
-            window.saveCustomerToCloud = async function(customer) {
-                try {
-                    const deletedIds = await readCloudDeletedCustomerIds();
-                    deletedIds.delete(customerKey(customer.id));
-                    deletedIds.delete(customerKey(String(customer.id)));
-                    safeSetItem("dms_deleted_customer_ids", JSON.stringify([...deletedIds]));
-                    await deleteDoc(doc(db, "deletedCustomers", String(customer.id))).catch(() => {});
-                    await setDoc(doc(db, "customers", String(customer.id)), customer);
-                    const status = customerStatus();
-                    if (status) { status.textContent = "Đã lưu khách hàng lên Firestore."; status.style.color = "#15803d"; }
-                    return true;
-                } catch (e) {
-                    console.error("Không lưu được khách hàng lên Firestore:", e);
-                    const status = customerStatus();
-                    if (status) { status.textContent = "Lưu trên thiết bị thành công nhưng Firestore bị lỗi: " + (e?.code || "kiểm tra mạng/quyền truy cập"); status.style.color = "#b45309"; }
-                    return false;
-                }
-            };
-
-            window.deleteCustomerFromCloud = async function(customerId, firestoreDocId) {
-                const id = customerKey(customerId);
-                try {
-                    await setDoc(doc(db, "deletedCustomers", id), {
-                        id,
-                        firestoreDocId: firestoreDocId || id,
-                        deletedAt: new Date().toISOString()
-                    });
-                    const idsToDelete = new Set([id]);
-                    if (firestoreDocId) idsToDelete.add(String(firestoreDocId));
-                    const allCustomers = await getDocs(collection(db, "customers"));
-                    allCustomers.forEach(d => {
-                        const data = d.data() || {};
-                        const identifiers = [d.id, data.id, data.customerId, data.customer_id, data.uid].filter(v => v !== undefined && v !== null).map(customerKey);
-                        const numericId = Number(id);
-                        if (identifiers.includes(id) || (Number.isFinite(numericId) && identifiers.includes(customerKey(numericId))) || (firestoreDocId && customerKey(d.id) === customerKey(firestoreDocId))) {
-                            idsToDelete.add(d.id);
-                        }
-                    });
-                    for (const docId of idsToDelete) {
-                        await deleteDoc(doc(db, "customers", docId));
-                    }
-                    const status = customerStatus();
-                    if (status) { status.textContent = "Đã xóa khách hàng khỏi Firestore và lưu dấu xóa đồng bộ."; status.style.color = "#15803d"; }
-                    return true;
-                } catch (e) {
-                    console.error("Không xóa được khách hàng trên Firestore:", e);
-                    const status = customerStatus();
-                    if (status) { status.textContent = "Đã ghi nhận yêu cầu xóa nhưng Firestore báo lỗi: " + (e?.code || e?.message || "lỗi không xác định"); status.style.color = "#b45309"; }
-                    return false;
-                }
-            };
-
-            onSnapshot(collection(db, "targets"), (snapshot) => {
-                const cloudTargets = {};
-                snapshot.forEach((d) => {
-                    const data = d.data(); const key = data.month || d.id;
-                    if (key) {
-                        const localLevel = targetsData[key]?.targetLevel;
-                        const cloudLevel = Number(data.targetLevel);
-                        const level = [80, 100, 115].includes(cloudLevel)
-                            ? cloudLevel
-                            : ([80, 100, 115].includes(Number(localLevel)) ? Number(localLevel) : 100);
-                        cloudTargets[key] = {
-                            khoan: data.khoan || 0,
-                            dmsInput: data.dmsInput || 0,
-                            targetLevel: level
-                        };
-                    }
-                });
-                if (Object.keys(cloudTargets).length > 0) {
-                    targetsData = { ...targetsData, ...cloudTargets };
-                    safeSetItem('dms_targets', JSON.stringify(targetsData));
-                    if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
-                }
-            }, (error) => console.warn("Firestore targets offline"));
-        } catch (e) {
-            console.warn("Firebase initialization skipped (offline)");
+                fbStarted = true;
+            } catch (e) {
+                console.warn("Firebase initialization skipped (offline) - sẽ thử lại khi có mạng", e);
+            } finally {
+                fbStarting = false;
+            }
         }
+        startFirebase();
+        window.addEventListener('online', startFirebase);
     </script>
     <script>
     function applyTheme(t){var e="dark"===t;document.documentElement.setAttribute("data-theme",e?"dark":"light");var a=document.getElementById("theme-switch");a&&a.setAttribute("aria-checked",e?"true":"false");var r=document.querySelector('meta[name="theme-color"]');r&&r.setAttribute("content",e?"#090D16":"#0B1736");try{window.Chart&&(Chart.defaults.color=e?"#9AA7BC":"#475569",Chart.defaults.borderColor=e?"#1F2A40":"#CBD5E1",Object.values(Chart.instances||{}).forEach(function(c){try{c.update()}catch(x){}}))}catch(x){}}
