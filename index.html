@@ -1718,6 +1718,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
         let __lastStorageAlert = 0;
         function safeSetItem(key, value) {
+            if (!__applyingCloud && SYNC_KEYS[key]) { try { stampLocal(key, value); } catch (e) { console.warn('stampLocal', e); } }
             try { localStorage.setItem(key, value); return true; }
             catch (e) {
                 memoryStore[key] = value;
@@ -1770,31 +1771,119 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function markPendingDelete(kind, id) { const s = getPendingDeletes(kind); s.add(String(id)); setPendingDeletes(kind, s); }
         function clearPendingDelete(kind, id) { const s = getPendingDeletes(kind); if (s.delete(String(id))) setPendingDeletes(kind, s); }
         window.clearPendingDelete = clearPendingDelete;
-        // Gộp dữ liệu cloud với dữ liệu local mà không làm mất dữ liệu local
-        function mergeCloudCollection(kind, local, cloud, fromCache) {
+
+        // ===== ĐỒNG BỘ AN TOÀN (gộp theo từng trường, không ghi đè cả document) =====
+        const SYNC_META = new Set(['_ts','rev','updatedAt','updatedBy','deleted','deletedAt','_firestoreDocId','month']);
+        const SYNC_KEYS = { dms_inventory: 'inventory', dms_orders: 'orders', dms_customers: 'customers', dms_targets: 'targets' };
+        let __seq = Math.floor(Math.random() * 1000);
+        function newId() { return Date.now() * 1000 + (__seq++ % 1000); } // số nguyên, khó trùng giữa các máy
+        const SYNC_DEVICE = (function () {
+            let d = safeGetItem('dms_device_id');
+            if (!d) { d = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random(); safeSetItem('dms_device_id', d); }
+            return d;
+        })();
+        let __B = null, __T = null, __sv = null;
+        function syncB() { return __B || (__B = safeParse('dms_base', {})); }   // hash từng trường của bản cloud đã biết
+        function syncT() { return __T || (__T = safeParse('dms_ts', {})); }     // thời điểm sửa cục bộ từng trường
+        function syncSave() { clearTimeout(__sv); __sv = setTimeout(() => { try { localStorage.setItem('dms_base', JSON.stringify(__B || {})); localStorage.setItem('dms_ts', JSON.stringify(__T || {})); } catch (e) {} }, 400); }
+        function syncH(v) { const s = JSON.stringify(v) ?? 'u'; let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return s.length + ':' + h; }
+        function syncTs(kind, id) { return (syncT()[kind] || {})[String(id)] || {}; }
+        function syncCommit(kind, id, fields) {
+            const b = syncB(); id = String(id); b[kind] = b[kind] || {}; b[kind][id] = b[kind][id] || {};
+            Object.keys(fields || {}).forEach(k => { if (!SYNC_META.has(k)) b[kind][id][k] = syncH(fields[k]); });
+            syncSave();
+        }
+        function syncDiff(kind, id, d) { // các trường đã đổi so với bản cloud đã biết
+            const bh = (syncB()[kind] || {})[String(id)] || {}, out = {};
+            Object.keys(d || {}).forEach(k => { if (SYNC_META.has(k) || d[k] === undefined) return; if (bh[k] !== syncH(d[k])) out[k] = d[k]; });
+            return out;
+        }
+        var __applyingCloud = false;
+        function applyLocal(k, v) { __applyingCloud = true; try { return safeSetItem(k, v); } finally { __applyingCloud = false; } }
+        function stampLocal(key, value) { // ghi nhận thời điểm sửa từng trường mỗi lần lưu cục bộ
+            const kind = SYNC_KEYS[key]; if (!kind) return;
+            const v = JSON.parse(value);
+            const list = Array.isArray(v) ? v.map(x => [x && x.id, x]) : Object.entries(v || {});
+            const T = syncT(), bk = syncB()[kind] || {}; const tk = T[kind] = T[kind] || {}; let ch = false;
+            list.forEach(([id, d]) => {
+                if (id === undefined || id === null || !d || typeof d !== 'object') return; id = String(id);
+                const bh = bk[id] || {};
+                Object.keys(d).forEach(k => {
+                    if (SYNC_META.has(k)) return; const h = syncH(d[k]); if (bh[k] === h) return;
+                    const e = (tk[id] = tk[id] || {})[k];
+                    if (!e || e.h !== h) { tk[id][k] = { t: Date.now(), h }; ch = true; }
+                });
+            });
+            if (ch) syncSave();
+        }
+        function syncBanner() {
+            clearTimeout(window.__sbT);
+            let el = document.getElementById('sync-conflict-banner');
+            if (!el) {
+                el = document.createElement('div'); el.id = 'sync-conflict-banner';
+                el.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:99999;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:10px;padding:10px 14px;font-size:13px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.2)';
+                el.onclick = () => { const a = safeParse('dms_conflicts', []).slice(-8).map(x => x.kind + '#' + x.id + ' · ' + x.field + ' · bản bị thay: ' + JSON.stringify(x.lost).slice(0, 60)).join('\n'); alert('Các thay đổi bị thay thế khi gộp (lưu trong dms_conflicts):\n' + a); el.remove(); };
+                document.body.appendChild(el);
+            }
+            el.textContent = 'Đã tự gộp xung đột đồng bộ (' + safeParse('dms_conflicts', []).length + ' mục được lưu lại). Bấm để xem.';
+            window.__sbT = setTimeout(() => el.remove(), 10000);
+        }
+        function syncLog(kind, id, field, lost) {
+            const a = safeParse('dms_conflicts', []); a.push({ kind, id, field, lost, at: Date.now() });
+            while (a.length > 100) a.shift();
+            try { localStorage.setItem('dms_conflicts', JSON.stringify(a)); } catch (e) {}
+            try { syncBanner(); } catch (e) {}
+        }
+        // Gộp 3 bên (base, local, cloud) theo từng trường
+        function mergeDoc(kind, id, l, c) {
+            id = String(id);
+            const bh = (syncB()[kind] || {})[id], tl = syncTs(kind, id), tc = c._ts || {};
+            const out = { ...c }, push = {}, lost = []; let localChanged = false;
+            new Set([...Object.keys(l), ...Object.keys(c)]).forEach(k => {
+                if (SYNC_META.has(k)) return;
+                const lch = !!bh && l[k] !== undefined && bh[k] !== syncH(l[k]);
+                const cch = !!bh && c[k] !== undefined && bh[k] !== syncH(c[k]);
+                if (lch) localChanged = true;
+                if (lch && !cch) { out[k] = l[k]; push[k] = l[k]; }
+                else if (lch && cch && syncH(l[k]) !== syncH(c[k])) {
+                    const tL = (tl[k] && tl[k].t) || 0, tC = tc[k] || c.updatedAt || 0;
+                    if (tL > tC) { out[k] = l[k]; push[k] = l[k]; lost.push([k, c[k]]); } else lost.push([k, l[k]]);
+                }
+            });
+            if (c.deleted) {
+                if (localChanged) { out.deleted = false; push.deleted = false; lost.push(['(bị xóa ở máy khác, đã khôi phục vì bạn có sửa)', true]); }
+                else return { dead: true, doc: out, push: {}, lost: [] };
+            }
+            lost.forEach(([k, v]) => syncLog(kind, id, k, v));
+            return { dead: false, doc: out, push, lost };
+        }
+        function mergeCloudCollection(kind, local, cloud, fromCache, pw) {
             const syncedKey = kind === 'orders' ? 'dms_synced_order_ids' : 'dms_synced_product_ids';
-            const pend = getPendingDeletes(kind);
+            const pend = getPendingDeletes(kind), pws = pw || new Set();
             const synced = new Set(safeParse(syncedKey, []).map(String));
-            const idOf = x => String(x.id);
-            const cloudValid = (cloud || []).filter(x => x && typeof x === 'object' && x.id !== undefined && x.id !== null);
-            const cloudIds = new Set(cloudValid.map(idOf));
-            const toDelete = cloudValid.filter(x => pend.has(idOf(x))).map(idOf);
-            const merged = cloudValid.filter(x => !pend.has(idOf(x)));
-            const toUpload = [];
-            const serverEmpty = !fromCache && cloudValid.length === 0;
-            (local || []).forEach(item => {
-                if (!item || item.id === undefined || item.id === null) return;
-                const id = idOf(item);
-                if (cloudIds.has(id) || pend.has(id)) return;
-                if (fromCache) { merged.push(item); return; }
-                if (synced.has(id) && !serverEmpty) return; // đã bị xóa từ thiết bị khác
-                merged.push(item); toUpload.push(item);   // chỉ có ở local: giữ lại và đẩy lên cloud
+            const ok = x => x && typeof x === 'object' && x.id !== undefined && x.id !== null;
+            const cmap = new Map((cloud || []).filter(ok).map(x => [String(x.id), x]));
+            const lmap = new Map((local || []).filter(ok).map(x => [String(x.id), x]));
+            const serverEmpty = !fromCache && cmap.size === 0;
+            const merged = [], toUpload = [], toDelete = [];
+            cmap.forEach((c, id) => {
+                if (pend.has(id)) { if (c.deleted) clearPendingDelete(kind, id); else toDelete.push(id); return; }
+                const l = lmap.get(id);
+                if (!l) { if (!c.deleted) merged.push(c); return; }
+                const r = mergeDoc(kind, id, l, c);
+                if (r.dead) return;
+                merged.push(r.doc);
+                if (!fromCache && Object.keys(r.push).length) toUpload.push({ id, push: r.push });
+            });
+            lmap.forEach((l, id) => {
+                if (cmap.has(id) || pend.has(id)) return;
+                if (fromCache) { merged.push(l); return; }
+                if (synced.has(id) && !serverEmpty) return; // dữ liệu cũ: đã bị xóa ở máy khác
+                merged.push(l); toUpload.push({ id, doc: l });
             });
             if (!fromCache) {
-                safeSetItem(syncedKey, JSON.stringify([...cloudIds]));
-                let changed = false;
-                pend.forEach(id => { if (!cloudIds.has(id)) { pend.delete(id); changed = true; } });
-                if (changed) setPendingDeletes(kind, pend);
+                cmap.forEach((c, id) => { if (!pws.has(id)) syncCommit(kind, id, c); });
+                safeSetItem(syncedKey, JSON.stringify([...cmap.keys()]));
             }
             return { merged, toUpload, toDelete };
         }
@@ -1987,7 +2076,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         let banThung = parseVnNum(row[7]);
                         if (!netThung && netLe && qct) netThung = netLe * qct;
                         if (!banThung && banLe && qct) banThung = banLe * qct;
-                        inventoryData.push({ id: Date.now() + Math.random(), name, qct, netLe, netThung, banLe, banThung, outOfStock: hasOosCol ? isMarked(row[8]) : oosNames.has(name.toLowerCase()) });
+                        inventoryData.push({ id: newId(), name, qct, netLe, netThung, banLe, banThung, outOfStock: hasOosCol ? isMarked(row[8]) : oosNames.has(name.toLowerCase()) });
                     }
                 }
                 sortInventory();
@@ -2154,7 +2243,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     savedItem = prod;
                 }
             } else {
-                savedItem = { id: Date.now(), name, qct, netLe, netThung, banLe, banThung, outOfStock: false };
+                savedItem = { id: newId(), name, qct, netLe, netThung, banLe, banThung, outOfStock: false };
                 inventoryData.push(savedItem);
             }
             saveInventory();
@@ -2250,7 +2339,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 ? currentVisitCustomerId
                 : (document.getElementById('order-customer-id')?.value || null);
             const newOrder = {
-                id: Date.now(), date: today, customer: tempItems[0].customer,
+                id: newId(), date: today, customer: tempItems[0].customer,
                 customerId: orderCustomerId || null,
                 orderNote: orderNote,
                 items: [...tempItems], discount, totalRaw, totalPay: totalRaw - discount, totalDiff: totalDiff - discount
@@ -3251,7 +3340,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     phone:document.getElementById('cust-phone').value.trim()
                 });
             } else {
-                customer = {id:Date.now(), name, address:document.getElementById('cust-address').value.trim(), day:Number(document.getElementById('cust-day').value), phone:document.getElementById('cust-phone').value.trim(), lat:null, lon:null};
+                customer = {id:newId(), name, address:document.getElementById('cust-address').value.trim(), day:Number(document.getElementById('cust-day').value), phone:document.getElementById('cust-phone').value.trim(), lat:null, lon:null};
                 customersData.push(customer);
             }
             safeSetItem('dms_customers', JSON.stringify(customersData));
@@ -3565,7 +3654,34 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function useCustomerForOrder(id){visitCustomer(id);}
     </script>
 
-    <script type="module">
+    <style>
+#auth-overlay{position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px;background:#f1f5f9;font-family:inherit}
+#auth-overlay .auth-card{width:100%;max-width:360px;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:14px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.1)}
+#auth-overlay h2{margin:0 0 4px;font-size:20px}#auth-overlay p{margin:0 0 16px;font-size:13px;color:#64748b}
+#auth-overlay input{width:100%;box-sizing:border-box;padding:11px 12px;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px;background:#fff;color:#0f172a}
+#auth-overlay button{width:100%;padding:11px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+#auth-overlay button:disabled{opacity:.6}#auth-err{min-height:18px;margin:0 0 8px;font-size:13px;color:#dc2626}
+html[data-theme="dark"] #auth-overlay{background:#0f172a}
+html[data-theme="dark"] #auth-overlay .auth-card{background:#1e293b;color:#f1f5f9;border-color:#334155}
+html[data-theme="dark"] #auth-overlay input{background:#0f172a;color:#f1f5f9;border-color:#475569}
+#auth-chip{position:fixed;left:8px;bottom:8px;z-index:9000;display:none;font-size:11px;background:rgba(15,23,42,.75);color:#fff;border-radius:999px;padding:4px 10px;cursor:pointer}
+</style>
+<div id="auth-overlay">
+  <form class="auth-card" id="auth-form" autocomplete="on">
+    <h2>Đăng nhập</h2><p>Dùng tài khoản được cấp để vào ứng dụng.</p>
+    <input id="auth-email" type="email" placeholder="Email" autocomplete="username" required>
+    <input id="auth-pass" type="password" placeholder="Mật khẩu" autocomplete="current-password" required>
+    <div id="auth-err"></div>
+    <button type="submit" id="auth-btn">Đăng nhập</button>
+  </form>
+</div>
+<div id="auth-chip" title="Bấm để đăng xuất"></div>
+<script>
+try { if (localStorage.getItem('dms_auth_user')) document.getElementById('auth-overlay').style.display = 'none'; } catch (e) {}
+document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(); document.getElementById('auth-err').textContent = 'Chưa tải được dịch vụ đăng nhập. Hãy kiểm tra mạng rồi thử lại.'; };
+</script>
+
+<script type="module">
         const FB = "https://www.gstatic.com/firebasejs/12.18.0/";
         const firebaseConfig = {
             apiKey: "AIzaSyD1WARwdmeVWv4RptGX_ViXaTZfoYtXWm0", authDomain: "dms-pro-19191.firebaseapp.com",
@@ -3573,16 +3689,49 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             messagingSenderId: "297081478934", appId: "1:297081478934:web:3b116788a534307a187a37", measurementId: "G-R740TXLRFQ"
         };
         let fbStarted = false, fbStarting = false;
+        function bindAuthUi(auth, signIn, signOutFn, user) {
+            const ov = document.getElementById('auth-overlay'), chip = document.getElementById('auth-chip');
+            const form = document.getElementById('auth-form'), err = document.getElementById('auth-err'), btn = document.getElementById('auth-btn');
+            const msgOf = c => ({ 'auth/invalid-credential': 'Sai email hoặc mật khẩu.', 'auth/wrong-password': 'Sai email hoặc mật khẩu.', 'auth/user-not-found': 'Sai email hoặc mật khẩu.', 'auth/invalid-email': 'Email không hợp lệ.', 'auth/too-many-requests': 'Thử quá nhiều lần, vui lòng đợi một lúc rồi thử lại.', 'auth/network-request-failed': 'Không có mạng, hãy kết nối rồi thử lại.', 'auth/user-disabled': 'Tài khoản đã bị khóa.', 'auth/operation-not-allowed': 'Chưa bật đăng nhập Email/Password trong Firebase.' }[c] || 'Không đăng nhập được (' + (c || 'lỗi') + ').');
+            if (user) {
+                try { localStorage.setItem('dms_auth_user', user.email || '1'); } catch (e) {}
+                ov.style.display = 'none'; chip.textContent = (user.email || 'Tài khoản') + ' · Đăng xuất'; chip.style.display = 'block';
+            } else {
+                try { localStorage.removeItem('dms_auth_user'); } catch (e) {}
+                ov.style.display = 'flex'; chip.style.display = 'none';
+            }
+            form.onsubmit = async (e) => {
+                e.preventDefault(); err.textContent = ''; btn.disabled = true;
+                try {
+                    await signIn(auth, document.getElementById('auth-email').value.trim(), document.getElementById('auth-pass').value);
+                    document.getElementById('auth-pass').value = '';
+                    startFirebase();
+                } catch (ex) { err.textContent = msgOf(ex && ex.code); }
+                finally { btn.disabled = false; }
+            };
+            chip.onclick = async () => {
+                if (!confirm('Đăng xuất khỏi tài khoản này?')) return;
+                try { await signOutFn(auth); } catch (e) {}
+                try { localStorage.removeItem('dms_auth_user'); } catch (e) {}
+                location.reload();
+            };
+        }
 
         async function startFirebase() {
             if (fbStarted || fbStarting) return;
             fbStarting = true;
             try {
-                const [appMod, fsMod] = await Promise.all([import(FB + "firebase-app.js"), import(FB + "firebase-firestore.js")]);
+                const [appMod, fsMod, authMod] = await Promise.all([import(FB + "firebase-app.js"), import(FB + "firebase-firestore.js"), import(FB + "firebase-auth.js")]);
                 const { initializeApp, getApp } = appMod;
-                const { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, onSnapshot, doc, setDoc, deleteDoc, query, where, getDocs } = fsMod;
+                const { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, onSnapshot, doc, setDoc, deleteDoc, query, where, getDocs, increment } = fsMod;
                 let app;
                 try { app = initializeApp(firebaseConfig); } catch (e) { app = getApp(); }
+                // Cổng đăng nhập: chưa đăng nhập thì chưa mở kết nối Firestore
+                const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } = authMod;
+                const auth = getAuth(app);
+                const authUser = await new Promise(res => { const un = onAuthStateChanged(auth, u => { un(); res(u); }); });
+                bindAuthUi(auth, signInWithEmailAndPassword, signOut, authUser);
+                if (!authUser) return;
                 import(FB + "firebase-analytics.js").then(m => { try { m.getAnalytics(app); } catch (_) {} }).catch(() => {});
                 let db;
                 try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
@@ -3605,6 +3754,21 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     });
                 }
 
+                function patchOf(kind, id, fields) {
+                    const ts = syncTs(kind, id), _ts = {};
+                    Object.keys(fields).forEach(k => { if (!SYNC_META.has(k)) _ts[k] = (ts[k] && ts[k].t) || Date.now(); });
+                    return { ...fields, _ts, rev: increment(1), updatedAt: Date.now(), updatedBy: SYNC_DEVICE };
+                }
+                function pushFields(kind, id, fields) { // chỉ gửi các trường đã đổi, merge vào document trên cloud
+                    if (!fields || !Object.keys(fields).length) return Promise.resolve(true);
+                    const f = JSON.parse(JSON.stringify(fields));
+                    return cloudWrite(kind, () => setDoc(doc(db, kind, String(id)), patchOf(kind, id, f), { merge: true }), () => syncCommit(kind, id, f));
+                }
+                function syncUpload(kind, u) { return pushFields(kind, u.id, u.push || syncDiff(kind, u.id, u.doc)); }
+                function softDelete(kind, id) { // xóa mềm: giữ lại dấu xóa để máy khác biết
+                    return cloudWrite('việc xóa', () => setDoc(doc(db, kind, String(id)), { ...patchOf(kind, id, {}), deleted: true, deletedAt: Date.now() }, { merge: true }), () => clearPendingDelete(kind, id));
+                }
+
                 async function autoCleanFirestoreOldOrders() {
                     try {
                         const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
@@ -3624,15 +3788,15 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     try {
                         const fromCache = snapshot.metadata.fromCache;
                         if (fromCache && snapshot.empty) return;
-                        const cloud = []; snapshot.forEach(d => cloud.push(d.data()));
-                        const r = mergeCloudCollection('inventory', inventoryData, cloud, fromCache);
-                        r.toUpload.forEach(item => cloudWrite('sản phẩm', () => setDoc(doc(db, "inventory", String(item.id)), item)));
-                        r.toDelete.forEach(id => cloudWrite('sản phẩm', () => deleteDoc(doc(db, "inventory", String(id))), () => clearPendingDelete('inventory', id)));
+                        const cloud = [], pw = new Set(); snapshot.forEach(d => { const x = d.data(); cloud.push(x); if (d.metadata.hasPendingWrites) pw.add(String(x.id)); });
+                        const r = mergeCloudCollection('inventory', inventoryData, cloud, fromCache, pw);
+                        r.toUpload.forEach(u => syncUpload('inventory', u));
+                        r.toDelete.forEach(id => softDelete('inventory', id));
                         const merged = sanitizeInventory(r.merged);
                         const before = JSON.stringify(inventoryData);
                         inventoryData = merged; sortInventory();
                         if (JSON.stringify(inventoryData) !== before) {
-                            safeSetItem('dms_inventory', JSON.stringify(inventoryData));
+                            applyLocal('dms_inventory', JSON.stringify(inventoryData));
                             renderInventory(); updateProductSelect();
                         }
                     } catch (e) { console.error("Lỗi đồng bộ kho:", e); }
@@ -3642,28 +3806,28 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     try {
                         const fromCache = snapshot.metadata.fromCache;
                         if (fromCache && snapshot.empty) return;
-                        const cloud = []; snapshot.forEach(d => cloud.push(d.data()));
-                        const r = mergeCloudCollection('orders', ordersData, cloud, fromCache);
-                        r.toUpload.forEach(o => cloudWrite('đơn hàng', () => setDoc(doc(db, "orders", String(o.id)), o)));
-                        r.toDelete.forEach(id => cloudWrite('đơn hàng', () => deleteDoc(doc(db, "orders", String(id))), () => clearPendingDelete('orders', id)));
+                        const cloud = [], pw = new Set(); snapshot.forEach(d => { const x = d.data(); cloud.push(x); if (d.metadata.hasPendingWrites) pw.add(String(x.id)); });
+                        const r = mergeCloudCollection('orders', ordersData, cloud, fromCache, pw);
+                        r.toUpload.forEach(u => syncUpload('orders', u));
+                        r.toDelete.forEach(id => softDelete('orders', id));
                         const before = JSON.stringify(ordersData);
                         ordersData = sanitizeOrders(r.merged); cleanOldOrders();
                         if (JSON.stringify(ordersData) !== before) {
-                            safeSetItem('dms_orders', JSON.stringify(ordersData));
+                            applyLocal('dms_orders', JSON.stringify(ordersData));
                             renderHistory(); renderStats(); renderCurrentMonthDiff();
                             if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
                         }
                     } catch (e) { console.error("Lỗi đồng bộ đơn hàng:", e); }
                 }, (error) => console.warn("Firestore offline mode active"));
 
-                window.saveInventoryToCloud = function() {
-                    return Promise.all(inventoryData.map(item => cloudWrite('kho hàng', () => setDoc(doc(db, "inventory", String(item.id)), item))));
+                window.saveInventoryToCloud = function() { // chỉ đẩy các trường đã đổi, không đẩy cả kho
+                    return Promise.all(inventoryData.map(item => pushFields('inventory', item.id, syncDiff('inventory', item.id, item))));
                 };
-                window.saveProductItemToCloud = function(item) { return cloudWrite('sản phẩm', () => setDoc(doc(db, "inventory", String(item.id)), item)); };
-                window.saveOrderToCloud = function(newOrder) { return cloudWrite('đơn hàng', () => setDoc(doc(db, "orders", String(newOrder.id)), newOrder)); };
-                window.deleteOrderFromCloud = function(orderId) { return cloudWrite('việc xóa đơn hàng', () => deleteDoc(doc(db, "orders", String(orderId))), () => clearPendingDelete('orders', orderId)); };
-                window.deleteProductFromCloud = function(productId) { return cloudWrite('việc xóa sản phẩm', () => deleteDoc(doc(db, "inventory", String(productId))), () => clearPendingDelete('inventory', productId)); };
-                window.saveTargetToCloud = function(monthKey, targetObj) { return cloudWrite('mục tiêu', () => setDoc(doc(db, "targets", monthKey), { month: monthKey, ...targetObj })); };
+                window.saveProductItemToCloud = function(item) { return pushFields('inventory', item.id, syncDiff('inventory', item.id, item)); };
+                window.saveOrderToCloud = function(o) { return pushFields('orders', o.id, syncDiff('orders', o.id, o)); };
+                window.deleteOrderFromCloud = function(orderId) { return softDelete('orders', orderId); };
+                window.deleteProductFromCloud = function(productId) { return softDelete('inventory', productId); };
+                window.saveTargetToCloud = function(monthKey, t) { return pushFields('targets', monthKey, { month: monthKey, ...syncDiff('targets', monthKey, t) }); };
 
                 const customerStatus = () => document.getElementById("customer-sync-status");
                 const customerKey = value => String(value ?? "").trim();
@@ -3686,6 +3850,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         const fromCache = snapshot.metadata.fromCache;
                         if (fromCache && snapshot.empty) return;
                         const deletedIds = await readCloudDeletedCustomerIds();
+                        const pendingC = new Set(); snapshot.forEach(d => { if (d.metadata.hasPendingWrites) pendingC.add(customerKey((d.data() || {}).id ?? d.id)); });
                         const cloudCustomers = [];
                         snapshot.forEach((d) => {
                             const data = d.data() || {};
@@ -3695,15 +3860,22 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                             }
                         });
                         const localCustomers = safeParse("dms_customers", []).filter(c => c && typeof c === 'object' && !deletedIds.has(customerKey(c.id)));
-                        const cloudIds = new Set(cloudCustomers.map(c => customerKey(c.id)));
-                        const localOnly = localCustomers.filter(c => !cloudIds.has(customerKey(c.id)) && !deletedIds.has(customerKey(c.id)));
-                        for (const c of localOnly) {
-                            if (!fromCache) setDoc(doc(db, "customers", String(c.id)), c).catch(e => console.warn("Chưa đẩy được khách hàng local lên cloud:", e));
-                            cloudCustomers.push({ ...c, _firestoreDocId: String(c.id) });
-                        }
+                        const lmap = new Map(localCustomers.map(c => [customerKey(c.id), c]));
+                        const outC = [];
+                        cloudCustomers.forEach(c => {
+                            const key = customerKey(c.id); const l = lmap.get(key); lmap.delete(key);
+                            if (!l) outC.push(c);
+                            else {
+                                const r = mergeDoc('customers', key, l, c); if (r.dead) return;
+                                outC.push({ ...r.doc, _firestoreDocId: c._firestoreDocId });
+                                if (!fromCache && Object.keys(r.push).length) pushFields('customers', key, r.push);
+                            }
+                            if (!fromCache && !pendingC.has(key)) syncCommit('customers', key, c);
+                        });
+                        lmap.forEach(c => { outC.push({ ...c, _firestoreDocId: String(c.id) }); if (!fromCache) pushFields('customers', c.id, syncDiff('customers', c.id, c)); });
                         const before = JSON.stringify(customersData);
-                        customersData = cloudCustomers;
-                        if (JSON.stringify(customersData) !== before) safeSetItem("dms_customers", JSON.stringify(customersData));
+                        customersData = outC;
+                        if (JSON.stringify(customersData) !== before) applyLocal("dms_customers", JSON.stringify(customersData));
                         const status = customerStatus();
                         if (status) {
                             status.textContent = (fromCache ? "Đang dùng dữ liệu lưu trên thiết bị (chưa xác nhận với Firestore) · " : "Đã kết nối Firestore · ") + customersData.length + " khách hàng";
@@ -3728,7 +3900,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         safeSetItem("dms_deleted_customer_ids", JSON.stringify(deletedIds));
                         const result = await cloudWrite('khách hàng', async () => {
                             await deleteDoc(doc(db, "deletedCustomers", String(customer.id))).catch(() => {});
-                            await setDoc(doc(db, "customers", String(customer.id)), customer);
+                            const cf = JSON.parse(JSON.stringify(syncDiff('customers', customer.id, customer)));
+                            await setDoc(doc(db, "customers", String(customer.id)), patchOf('customers', customer.id, cf), { merge: true });
+                            syncCommit('customers', customer.id, cf);
                         });
                         if (status) {
                             if (result === true) { status.textContent = "Đã lưu khách hàng lên Firestore."; status.style.color = "#15803d"; }
@@ -3763,24 +3937,25 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     return result;
                 };
 
-                onSnapshot(collection(db, "targets"), (snapshot) => {
-                    const cloudTargets = {};
-                    snapshot.forEach((d) => {
-                        const data = d.data(); const key = data.month || d.id;
-                        if (key) {
-                            const localLevel = targetsData[key]?.targetLevel;
-                            const cloudLevel = Number(data.targetLevel);
-                            const level = [80, 100, 115].includes(cloudLevel)
-                                ? cloudLevel
-                                : ([80, 100, 115].includes(Number(localLevel)) ? Number(localLevel) : 100);
-                            cloudTargets[key] = { khoan: data.khoan || 0, dmsInput: data.dmsInput || 0, targetLevel: level };
+                onSnapshot(collection(db, "targets"), listenOpts, (snapshot) => {
+                    try {
+                        const fromCache = snapshot.metadata.fromCache; const next = { ...targetsData }; let any = false;
+                        snapshot.forEach((d) => {
+                            const c = d.data(); const key = c.month || d.id; if (!key) return; any = true;
+                            const l = targetsData[key]; let docm = c;
+                            if (l) {
+                                const r = mergeDoc('targets', key, { ...l }, c); docm = r.doc;
+                                if (!fromCache && Object.keys(r.push).length) pushFields('targets', key, { month: key, ...r.push });
+                            }
+                            const lv = Number(docm.targetLevel);
+                            next[key] = { khoan: docm.khoan || 0, dmsInput: docm.dmsInput || 0, targetLevel: [80, 100, 115].includes(lv) ? lv : 100 };
+                            if (!fromCache && !d.metadata.hasPendingWrites) syncCommit('targets', key, c);
+                        });
+                        if (any) {
+                            targetsData = next; applyLocal('dms_targets', JSON.stringify(targetsData));
+                            if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
                         }
-                    });
-                    if (Object.keys(cloudTargets).length > 0) {
-                        targetsData = { ...targetsData, ...cloudTargets };
-                        safeSetItem('dms_targets', JSON.stringify(targetsData));
-                        if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
-                    }
+                    } catch (e) { console.error('Lỗi đồng bộ mục tiêu:', e); }
                 }, (error) => console.warn("Firestore targets offline"));
 
                 fbStarted = true;
