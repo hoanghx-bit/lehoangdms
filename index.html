@@ -2,6 +2,25 @@
 <html lang="vi">
 <head>
     <script>!function(){var t="light";try{t=localStorage.getItem("dms_theme")||"light"}catch(e){}document.documentElement.setAttribute("data-theme","dark"===t?"dark":"light")}();</script>
+<script>
+/* Dữ liệu cục bộ tách riêng theo tài khoản: khóa dữ liệu được gắn thêm uid của người đang đăng nhập */
+(function(){
+  try {
+    var S = Storage.prototype, g = S.getItem, s = S.setItem, r = S.removeItem;
+    var PER = {dms_orders:1,dms_inventory:1,dms_customers:1,dms_targets:1,dms_base:1,dms_ts:1,dms_conflicts:1,
+               dms_deleted_customer_ids:1,dms_pending_deletes:1,dms_customer_visit_status:1,dms_target_level_last:1};
+    function map(self, k){
+      if (self !== window.localStorage || typeof k !== 'string') return k;
+      if (!PER[k] && k.indexOf('dms_corrupt_') !== 0) return k;
+      var uid = 'guest'; try { uid = g.call(self, 'dms_auth_uid') || 'guest'; } catch (e) {}
+      return 'u_' + uid + '__' + k;
+    }
+    S.getItem = function(k){ return g.call(this, map(this, k)); };
+    S.setItem = function(k, v){ return s.call(this, map(this, k), v); };
+    S.removeItem = function(k){ return r.call(this, map(this, k)); };
+  } catch (e) {}
+})();
+</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>DMS LÊ HOÀNG</title>
@@ -1612,6 +1631,13 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                                 <button type="button" class="btn btn-secondary btn-sm" onclick="toggleAccountPanel('password')">Hủy</button>
                             </div>
                         </form>
+                    </div>
+
+                    <div class="account-panel" id="account-data-panel">
+                        <div class="account-label">Dữ liệu của tài khoản</div>
+                        <p style="font-size:12.5px;color:var(--text-muted);margin:6px 0 10px">Đơn hàng, kho, khách hàng và chỉ tiêu được lưu riêng cho tài khoản này, các tài khoản khác không nhìn thấy. Nếu trước đây app dùng chung một bộ dữ liệu, bạn có thể sao chép bộ cũ vào tài khoản này (không xóa bản cũ, không ghi đè mục đã có).</p>
+                        <button type="button" class="btn btn-secondary btn-sm" id="account-migrate-btn" onclick="migrateLegacyData()"><i data-lucide="database-backup"></i> Chuyển dữ liệu cũ vào tài khoản này</button>
+                        <div class="account-msg" id="account-migrate-msg"></div>
                     </div>
 
                     <div class="account-actions account-main-actions">
@@ -3814,11 +3840,22 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
     } catch(e){ setMsg('account-pass-msg', AUTH_ERR[e && e.code] || 'Không đổi được mật khẩu, hãy thử lại.'); }
     finally { btn.disabled = false; }
   };
+  window.migrateLegacyData = async function(){
+    if(typeof window.dmsMigrateLegacy !== 'function') return setMsg('account-migrate-msg','Chưa kết nối được dữ liệu, hãy kiểm tra mạng rồi thử lại.');
+    if(!confirm('Sao chép toàn bộ dữ liệu dùng chung cũ vào tài khoản này?\nBản cũ được giữ nguyên, các mục đã có trong tài khoản sẽ không bị ghi đè.')) return;
+    const btn = $('account-migrate-btn'); btn.disabled = true; setMsg('account-migrate-msg','Đang sao chép...', true);
+    try {
+      const r = await window.dmsMigrateLegacy((kind, n) => setMsg('account-migrate-msg','Đang sao chép... ' + n + ' mục', true));
+      setMsg('account-migrate-msg','Hoàn tất: đã sao chép ' + r.copied + ' mục, bỏ qua ' + r.skipped + ' mục đã có.', true);
+    } catch(e){
+      setMsg('account-migrate-msg', (e && e.code === 'permission-denied') ? 'Không có quyền đọc dữ liệu cũ (kiểm tra Firestore Rules).' : 'Không chuyển được dữ liệu, hãy thử lại.');
+    } finally { btn.disabled = false; }
+  };
   window.accountLogout = async function(){
     if(!confirm('Đăng xuất khỏi tài khoản này?')) return;
     const api = window.dmsAuthApi;
     try { if(api && api.auth) await api.signOut(api.auth); } catch(e){}
-    try { localStorage.removeItem('dms_auth_user'); localStorage.removeItem('dms_auth_name'); } catch(e){}
+    try { localStorage.removeItem('dms_auth_user'); localStorage.removeItem('dms_auth_name'); localStorage.removeItem('dms_auth_uid'); } catch(e){}
     location.reload();
   };
 })();
@@ -3840,7 +3877,7 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                 try { localStorage.setItem('dms_auth_user', user.email || '1'); } catch (e) {}
                 ov.style.display = 'none'; window.dmsSetAccountUser && window.dmsSetAccountUser(user);
             } else {
-                try { localStorage.removeItem('dms_auth_user'); localStorage.removeItem('dms_auth_name'); } catch (e) {}
+                try { localStorage.removeItem('dms_auth_user'); localStorage.removeItem('dms_auth_name'); localStorage.removeItem('dms_auth_uid'); } catch (e) {}
                 ov.style.display = 'flex';
             }
             form.onsubmit = async (e) => {
@@ -3848,8 +3885,12 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                 try {
                     await signIn(auth, document.getElementById('auth-email').value.trim(), document.getElementById('auth-pass').value);
                     document.getElementById('auth-pass').value = '';
-                    try { window.dmsSetAccountUser && window.dmsSetAccountUser(auth.currentUser); } catch (_) {}
-                    startFirebase();
+                    try {
+                        const u = auth.currentUser;
+                        localStorage.setItem('dms_auth_uid', u.uid); localStorage.setItem('dms_auth_user', u.email || '1');
+                        sessionStorage.setItem('dms_uid_reload', u.uid);
+                    } catch (_) {}
+                    location.reload();
                 } catch (ex) { err.textContent = msgOf(ex && ex.code); }
                 finally { btn.disabled = false; }
             };
@@ -3868,8 +3909,19 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                 const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider } = authMod;
                 const auth = getAuth(app);
                 const authUser = await new Promise(res => { const un = onAuthStateChanged(auth, u => { un(); res(u); }); });
+                try {
+                    const cachedUid = localStorage.getItem('dms_auth_uid');
+                    if (authUser && cachedUid !== authUser.uid) {
+                        localStorage.setItem('dms_auth_uid', authUser.uid);
+                        if (sessionStorage.getItem('dms_uid_reload') !== authUser.uid) {
+                            sessionStorage.setItem('dms_uid_reload', authUser.uid);
+                            location.reload(); return;
+                        }
+                    }
+                } catch (e) {}
                 bindAuthUi(auth, signInWithEmailAndPassword, signOut, authUser, { updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider });
                 if (!authUser) return;
+                const UID = authUser.uid; // mỗi tài khoản một vùng dữ liệu: users/{uid}/...
                 import(FB + "firebase-analytics.js").then(m => { try { m.getAnalytics(app); } catch (_) {} }).catch(() => {});
                 let db;
                 try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
@@ -3900,29 +3952,49 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                 function pushFields(kind, id, fields) { // chỉ gửi các trường đã đổi, merge vào document trên cloud
                     if (!fields || !Object.keys(fields).length) return Promise.resolve(true);
                     const f = JSON.parse(JSON.stringify(fields));
-                    return cloudWrite(kind, () => setDoc(doc(db, kind, String(id)), patchOf(kind, id, f), { merge: true }), () => syncCommit(kind, id, f));
+                    return cloudWrite(kind, () => setDoc(doc(db, 'users', UID, kind, String(id)), patchOf(kind, id, f), { merge: true }), () => syncCommit(kind, id, f));
                 }
                 function syncUpload(kind, u) { return pushFields(kind, u.id, u.push || syncDiff(kind, u.id, u.doc)); }
                 function softDelete(kind, id) { // xóa mềm: giữ lại dấu xóa để máy khác biết
-                    return cloudWrite('việc xóa', () => setDoc(doc(db, kind, String(id)), { ...patchOf(kind, id, {}), deleted: true, deletedAt: Date.now() }, { merge: true }), () => clearPendingDelete(kind, id));
+                    return cloudWrite('việc xóa', () => setDoc(doc(db, 'users', UID, kind, String(id)), { ...patchOf(kind, id, {}), deleted: true, deletedAt: Date.now() }, { merge: true }), () => clearPendingDelete(kind, id));
                 }
 
                 async function autoCleanFirestoreOldOrders() {
                     try {
                         const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
                         const cutoffDate = oneYearAgo.toISOString().split('T')[0];
-                        const q = query(collection(db, "orders"), where("date", "<", cutoffDate));
+                        const q = query(collection(db, 'users', UID, "orders"), where("date", "<", cutoffDate));
                         const querySnapshot = await getDocs(q);
                         const tasks = [];
-                        querySnapshot.forEach(document => { tasks.push(deleteDoc(doc(db, "orders", document.id))); });
+                        querySnapshot.forEach(document => { tasks.push(deleteDoc(doc(db, 'users', UID, "orders", document.id))); });
                         await Promise.allSettled(tasks);
                     } catch (e) { console.warn("Lỗi khi tự động dọn dẹp đơn cũ trên Firestore:", e); }
                 }
                 autoCleanFirestoreOldOrders();
 
+                // Chuyển dữ liệu cũ (collection gốc dùng chung) sang vùng riêng của tài khoản đang đăng nhập
+                window.dmsMigrateLegacy = async function (onProgress) {
+                    const kinds = ['inventory', 'orders', 'customers', 'targets'];
+                    let copied = 0, skipped = 0;
+                    for (const kind of kinds) {
+                        const [oldSnap, newSnap] = await Promise.all([
+                            getDocs(collection(db, kind)),
+                            getDocs(collection(db, 'users', UID, kind))
+                        ]);
+                        const have = new Set(); newSnap.forEach(d => have.add(d.id));
+                        const todo = []; oldSnap.forEach(d => { if (have.has(d.id)) skipped++; else todo.push(d); });
+                        for (let i = 0; i < todo.length; i += 20) {
+                            await Promise.all(todo.slice(i, i + 20).map(d => setDoc(doc(db, 'users', UID, kind, d.id), d.data())));
+                            copied += Math.min(20, todo.length - i);
+                            if (onProgress) onProgress(kind, copied);
+                        }
+                    }
+                    return { copied, skipped };
+                };
+
                 const listenOpts = { includeMetadataChanges: true };
 
-                onSnapshot(collection(db, "inventory"), listenOpts, (snapshot) => {
+                onSnapshot(collection(db, 'users', UID, "inventory"), listenOpts, (snapshot) => {
                     try {
                         const fromCache = snapshot.metadata.fromCache;
                         if (fromCache && snapshot.empty) return;
@@ -3940,7 +4012,7 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                     } catch (e) { console.error("Lỗi đồng bộ kho:", e); }
                 }, (error) => console.warn("Firestore offline mode active"));
 
-                onSnapshot(collection(db, "orders"), listenOpts, (snapshot) => {
+                onSnapshot(collection(db, 'users', UID, "orders"), listenOpts, (snapshot) => {
                     try {
                         const fromCache = snapshot.metadata.fromCache;
                         if (fromCache && snapshot.empty) return;
@@ -3972,7 +4044,7 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                 async function readCloudDeletedCustomerIds() {
                     const deleted = new Set(safeParse("dms_deleted_customer_ids", []).map(String));
                     try {
-                        const markers = await getDocs(collection(db, "deletedCustomers"));
+                        const markers = await getDocs(collection(db, 'users', UID, "deletedCustomers"));
                         markers.forEach(marker => {
                             const data = marker.data() || {};
                             deleted.add(String(data.id ?? marker.id));
@@ -3983,7 +4055,7 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                     return deleted;
                 }
 
-                onSnapshot(collection(db, "customers"), listenOpts, async (snapshot) => {
+                onSnapshot(collection(db, 'users', UID, "customers"), listenOpts, async (snapshot) => {
                     try {
                         const fromCache = snapshot.metadata.fromCache;
                         if (fromCache && snapshot.empty) return;
@@ -4037,9 +4109,9 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                         const deletedIds = safeParse("dms_deleted_customer_ids", []).map(String).filter(x => x !== customerKey(customer.id));
                         safeSetItem("dms_deleted_customer_ids", JSON.stringify(deletedIds));
                         const result = await cloudWrite('khách hàng', async () => {
-                            await deleteDoc(doc(db, "deletedCustomers", String(customer.id))).catch(() => {});
+                            await deleteDoc(doc(db, 'users', UID, "deletedCustomers", String(customer.id))).catch(() => {});
                             const cf = JSON.parse(JSON.stringify(syncDiff('customers', customer.id, customer)));
-                            await setDoc(doc(db, "customers", String(customer.id)), patchOf('customers', customer.id, cf), { merge: true });
+                            await setDoc(doc(db, 'users', UID, "customers", String(customer.id)), patchOf('customers', customer.id, cf), { merge: true });
                             syncCommit('customers', customer.id, cf);
                         });
                         if (status) {
@@ -4058,10 +4130,10 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                 window.deleteCustomerFromCloud = async function(customerId, firestoreDocId) {
                     const id = customerKey(customerId);
                     const result = await cloudWrite('việc xóa khách hàng', async () => {
-                        await setDoc(doc(db, "deletedCustomers", id), { id, firestoreDocId: firestoreDocId || id, deletedAt: new Date().toISOString() });
+                        await setDoc(doc(db, 'users', UID, "deletedCustomers", id), { id, firestoreDocId: firestoreDocId || id, deletedAt: new Date().toISOString() });
                         const idsToDelete = new Set([id]);
                         if (firestoreDocId) idsToDelete.add(String(firestoreDocId));
-                        const allCustomers = await getDocs(collection(db, "customers"));
+                        const allCustomers = await getDocs(collection(db, 'users', UID, "customers"));
                         allCustomers.forEach(d => {
                             const data = d.data() || {};
                             const identifiers = [d.id, data.id, data.customerId, data.customer_id, data.uid].filter(v => v !== undefined && v !== null).map(customerKey);
@@ -4070,12 +4142,12 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                                 idsToDelete.add(d.id);
                             }
                         });
-                        for (const docId of idsToDelete) await deleteDoc(doc(db, "customers", docId));
+                        for (const docId of idsToDelete) await deleteDoc(doc(db, 'users', UID, "customers", docId));
                     });
                     return result;
                 };
 
-                onSnapshot(collection(db, "targets"), listenOpts, (snapshot) => {
+                onSnapshot(collection(db, 'users', UID, "targets"), listenOpts, (snapshot) => {
                     try {
                         const fromCache = snapshot.metadata.fromCache; const next = { ...targetsData }; let any = false;
                         snapshot.forEach((d) => {
