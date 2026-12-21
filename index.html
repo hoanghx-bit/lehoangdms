@@ -8,7 +8,7 @@
   try {
     var S = Storage.prototype, g = S.getItem, s = S.setItem, r = S.removeItem;
     var PER = {dms_orders:1,dms_inventory:1,dms_customers:1,dms_targets:1,dms_base:1,dms_ts:1,dms_conflicts:1,
-               dms_deleted_customer_ids:1,dms_pending_deletes:1,dms_customer_visit_status:1,dms_target_level_last:1};
+               dms_deleted_customer_ids:1,dms_pending_deletes:1,dms_customer_visit_status:1,dms_target_level_last:1,dms_last_backup:1};
     function map(self, k){
       if (self !== window.localStorage || typeof k !== 'string') return k;
       if (!PER[k] && k.indexOf('dms_corrupt_') !== 0) return k;
@@ -1226,6 +1226,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             <li class="nav-item" title="Thống kê" aria-label="Thống kê" onclick="switchTab('tab-stats', this)"><i data-lucide="bar-chart-2"></i> Thống kê</li>
             <li class="nav-item" title="Khách hàng / Tuyến" aria-label="Khách hàng / Tuyến" onclick="switchTab('tab-customers', this)"><i data-lucide="map-pinned"></i> Khách hàng / Tuyến</li>
             <li class="nav-item" title="Tài khoản" aria-label="Tài khoản" onclick="switchTab('tab-account', this)"><i data-lucide="user-cog"></i> Tài khoản</li>
+            <li class="nav-item" id="nav-users-admin" title="Quản lý người dùng" aria-label="Quản lý người dùng" onclick="switchTab('tab-users', this)" style="display:none"><i data-lucide="users"></i> Quản lý user</li>
         </ul>
     </div>
     <div class="main-wrapper">
@@ -1633,20 +1634,80 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         </form>
                     </div>
 
+                    <div class="account-panel" id="account-panel-register" style="display:none">
+                        <div class="account-label">Đăng ký tài khoản mới</div>
+                        <p style="font-size:12.5px;color:var(--text-muted);margin:6px 0 10px">Tạo thêm một tài khoản đăng nhập. Mỗi tài khoản có dữ liệu riêng; bạn vẫn ở lại tài khoản hiện tại sau khi tạo.</p>
+                        <form onsubmit="event.preventDefault(); registerAccount();" autocomplete="off">
+                            <div class="form-group">
+                                <label for="account-reg-name">Tên người dùng (không bắt buộc)</label>
+                                <input id="account-reg-name" class="form-control" maxlength="40" placeholder="Ví dụ: Nguyễn Văn A" autocomplete="off">
+                            </div>
+                            <div class="form-group" style="margin-top:8px">
+                                <label for="account-reg-email">Email đăng nhập</label>
+                                <input id="account-reg-email" type="email" class="form-control" placeholder="ten@email.com" autocomplete="off" autocapitalize="off">
+                            </div>
+                            <div class="form-group" style="margin-top:8px">
+                                <label for="account-reg-pass">Mật khẩu (tối thiểu 6 ký tự)</label>
+                                <input id="account-reg-pass" type="password" class="form-control" autocomplete="new-password">
+                            </div>
+                            <div class="form-group" style="margin-top:8px">
+                                <label for="account-reg-pass2">Nhập lại mật khẩu</label>
+                                <input id="account-reg-pass2" type="password" class="form-control" autocomplete="new-password">
+                            </div>
+                            <div class="account-msg" id="account-reg-msg"></div>
+                            <div class="account-actions">
+                                <button type="submit" class="btn btn-primary btn-sm" id="account-reg-save">Tạo tài khoản</button>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="toggleAccountPanel('register')">Đóng</button>
+                            </div>
+                        </form>
+                    </div>
+
                     <div class="account-panel" id="account-data-panel">
-                        <div class="account-label">Dữ liệu của tài khoản</div>
-                        <p style="font-size:12.5px;color:var(--text-muted);margin:6px 0 10px">Đơn hàng, kho, khách hàng và chỉ tiêu được lưu riêng cho tài khoản này, các tài khoản khác không nhìn thấy. Nếu trước đây app dùng chung một bộ dữ liệu, bạn có thể sao chép bộ cũ vào tài khoản này (không xóa bản cũ, không ghi đè mục đã có).</p>
-                        <button type="button" class="btn btn-secondary btn-sm" id="account-migrate-btn" onclick="migrateLegacyData()"><i data-lucide="database-backup"></i> Chuyển dữ liệu cũ vào tài khoản này</button>
-                        <div class="account-msg" id="account-migrate-msg"></div>
+                        <div class="account-label">Sao lưu &amp; khôi phục dữ liệu</div>
+                        <p style="font-size:12.5px;color:var(--text-muted);margin:6px 0 10px">Trước khi nâng cấp ứng dụng, hãy bấm “Sao lưu dữ liệu” để tải về một file chứa sản phẩm, đơn hàng, khách hàng và chỉ tiêu của tài khoản này. Khi cần, chọn lại file đó ở “Khôi phục từ file”: dữ liệu hiện có được giữ nguyên, chỉ các mục trùng mã mới lấy theo bản sao lưu.</p>
+                        <div class="account-actions" style="margin-top:0">
+                            <button type="button" class="btn btn-primary btn-sm" id="account-backup-btn" onclick="backupAccountData()"><i data-lucide="download"></i> Sao lưu dữ liệu</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="account-restore-btn" onclick="pickRestoreFile()"><i data-lucide="upload"></i> Khôi phục từ file</button>
+                            <input type="file" id="account-restore-file" accept=".json,application/json,text/plain" style="display:none" onchange="restoreAccountData(this)">
+                        </div>
+                        <div id="account-backup-last" style="font-size:12.5px;color:var(--text-muted);margin-top:10px"></div>
+                        <div class="account-msg" id="account-backup-msg"></div>
                     </div>
 
                     <div class="account-actions account-main-actions">
                         <button type="button" class="btn btn-secondary" onclick="toggleAccountPanel('password')"><i data-lucide="key-round"></i> Đổi mật khẩu</button>
+                        
                         <button type="button" class="btn btn-danger" onclick="accountLogout()"><i data-lucide="log-out"></i> Đăng xuất</button>
                     </div>
                 </div>
                 </div>
             </div>
+            <div id="tab-users" class="tab-panel">
+                <div class="account-wrap" style="max-width:920px">
+                    <div class="card">
+                        <div class="card-header"><span>Yêu cầu cấp quyền truy cập</span>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="window.loadAdminAccessRequests&&window.loadAdminAccessRequests()"><i data-lucide="refresh-cw"></i> Làm mới</button>
+                        </div>
+                        <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 10px">Duyệt hoặc từ chối yêu cầu đăng ký tài khoản mới. Chỉ admin mới thấy tab này.</p>
+                        <div id="dms-admin-access-list">Chưa tải danh sách.</div>
+                    </div>
+                    <div class="card" style="margin-top:14px">
+                        <div class="card-header"><span>Quản lý người dùng</span>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="window.loadUsersAdminList&&window.loadUsersAdminList()"><i data-lucide="refresh-cw"></i> Làm mới</button>
+                        </div>
+                        <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 10px">Phân quyền tab chỉnh sửa, gửi email đặt lại mật khẩu, vô hiệu hóa hoặc xóa quyền truy cập. Firebase client không đổi trực tiếp mật khẩu user khác — dùng gửi email đặt lại MK.</p>
+                        <div id="users-admin-list">Chưa tải danh sách.</div>
+                        <div class="account-msg" id="users-admin-msg" style="margin-top:10px"></div>
+                    </div>
+                    <div class="card" id="users-admin-detail" style="margin-top:14px;display:none">
+                        <div class="card-header"><span>Chi tiết &amp; phân quyền</span>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="closeUserAdminDetail()">Đóng</button>
+                        </div>
+                        <div id="users-admin-detail-body"></div>
+                    </div>
+                </div>
+            </div>
+
             <div id="tab-customers" class="tab-panel">
       <div class="customer-layout">
         <div class="card">
@@ -2097,15 +2158,18 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 'tab-history': 'Lịch sử đơn hàng',
                 'tab-stats': 'Báo cáo thống kê',
                 'tab-customers': 'Danh bạ khách hàng & tuyến viếng thăm',
-                'tab-account': 'Quản lý tài khoản'
+                'tab-account': 'Quản lý tài khoản',
+                'tab-users': 'Quản lý người dùng & quyền truy cập'
             };
-            document.getElementById('page-title').innerText = titles[tabId];
+            document.getElementById('page-title').innerText = titles[tabId] || tabId;
             if(tabId === 'tab-dashboard') renderDashboard();
             if(tabId === 'tab-order') { updateProductSelect(); renderOrderCustomerVisits(); ensureOrderLocation(); }
             if(tabId === 'tab-inventory') renderInventory();
             if(tabId === 'tab-history') renderHistory();
             if(tabId === 'tab-stats') { renderStats(); renderCurrentMonthDiff(); }
             if(tabId === 'tab-customers') { renderCustomers(); startCustomerTracking(); }
+            if(tabId === 'tab-users') { try{ window.loadAdminAccessRequests&&window.loadAdminAccessRequests(); }catch(e){console.error(e);} try{ window.loadUsersAdminList&&window.loadUsersAdminList(); }catch(e){console.error(e);} }
+            if (typeof window.applyTabPermissions === 'function') window.applyTabPermissions(tabId);
         }
 
         function parseVnNum(val) {
@@ -3749,6 +3813,18 @@ html[data-theme="dark"] #auth-overlay{background:#0f172a}
 html[data-theme="dark"] #auth-overlay .auth-card{background:#1e293b;color:#f1f5f9;border-color:#334155}
 html[data-theme="dark"] #auth-overlay input{background:#0f172a;color:#f1f5f9;border-color:#475569}
 #auth-chip{position:fixed;left:8px;bottom:8px;z-index:9000;display:none;font-size:11px;background:rgba(15,23,42,.75);color:#fff;border-radius:999px;padding:4px 10px;cursor:pointer}
+#auth-overlay .auth-links{display:flex;justify-content:center;align-items:center;gap:9px;margin-top:14px;color:#94a3b8;font-size:12px}
+#auth-overlay .auth-link{width:auto!important;padding:2px!important;background:transparent!important;color:#2563eb!important;font-size:12px!important;font-weight:600;border:0!important}
+#auth-overlay .auth-extra{margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0}
+#auth-overlay .auth-extra h3{font-size:15px;margin:0 0 10px}
+#auth-overlay .auth-msg{min-height:18px;margin:4px 0 8px;font-size:12px;color:#dc2626}
+#auth-overlay .auth-msg.ok{color:#15803d}
+#auth-overlay .auth-back{display:block;margin:8px auto 0}
+#auth-overlay .auth-request{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:12px}
+#auth-overlay .auth-request div{flex:1;min-width:130px}
+#auth-overlay .auth-request button{width:auto;padding:7px 9px;font-size:12px}
+#auth-overlay .auth-request .auth-reject{background:#b91c1c}
+html[data-theme="dark"] #auth-overlay .auth-extra{border-color:#475569}
 </style>
 <style>
 #account-card .account-info{display:flex;align-items:center;gap:12px;margin-bottom:14px}
@@ -3764,6 +3840,26 @@ html[data-theme="dark"] #auth-overlay input{background:#0f172a;color:#f1f5f9;bor
 #account-card .account-main-actions .btn{flex:1;justify-content:center;min-width:140px}
 #auth-chip{display:none!important}
 #tab-account .account-wrap{max-width:560px;margin:0 auto}
+#dms-admin-access-list .auth-request{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--border-color);font-size:12px}
+#dms-admin-access-list .auth-request div{flex:1;min-width:130px}
+#dms-admin-access-list .auth-request button{width:auto;padding:7px 9px;font-size:12px}
+#dms-admin-access-list .auth-request .auth-reject{background:#b91c1c;color:#fff}
+#users-admin-list .user-row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--border-color)}
+#users-admin-list .user-row:last-child{border-bottom:0}
+#users-admin-list .user-meta{flex:1;min-width:180px}
+#users-admin-list .user-meta strong{display:block;font-size:14px}
+#users-admin-list .user-meta span{font-size:12px;color:var(--text-muted)}
+#users-admin-list .user-actions{display:flex;flex-wrap:wrap;gap:6px}
+#users-admin-list .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+#users-admin-list .badge-ok{background:#dcfce7;color:#166534}
+#users-admin-list .badge-wait{background:#fef9c3;color:#854d0e}
+#users-admin-list .badge-no{background:#fee2e2;color:#991b1b}
+#users-admin-detail .perm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin:10px 0}
+#users-admin-detail .perm-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border-color);border-radius:8px;font-size:13px}
+body.perm-readonly .perm-hide-write{display:none!important}
+html[data-theme="dark"] #users-admin-list .badge-ok{background:#14532d;color:#bbf7d0}
+html[data-theme="dark"] #users-admin-list .badge-wait{background:#713f12;color:#fef08a}
+html[data-theme="dark"] #users-admin-list .badge-no{background:#7f1d1d;color:#fecaca}
 </style>
 <div id="auth-overlay">
   <form class="auth-card" id="auth-form" autocomplete="on">
@@ -3772,11 +3868,22 @@ html[data-theme="dark"] #auth-overlay input{background:#0f172a;color:#f1f5f9;bor
     <input id="auth-pass" type="password" placeholder="Mật khẩu" autocomplete="current-password" required>
     <div id="auth-err"></div>
     <button type="submit" id="auth-btn">Đăng nhập</button>
+    <div class="auth-links"><button type="button" class="auth-link" onclick="showAuthPanel('register')">Đăng ký tài khoản</button><span>·</span><button type="button" class="auth-link" onclick="forgotAuthPassword()">Quên mật khẩu?</button></div>
+    <section id="auth-register-panel" class="auth-extra" style="display:none">
+      <h3>Đăng ký tài khoản</h3>
+      <input id="auth-reg-name" type="text" maxlength="40" placeholder="Tên người dùng (không bắt buộc)" autocomplete="name">
+      <input id="auth-reg-email" type="email" placeholder="Email" autocomplete="email">
+      <input id="auth-reg-pass" type="password" placeholder="Mật khẩu (ít nhất 6 ký tự)" autocomplete="new-password">
+      <input id="auth-reg-pass2" type="password" placeholder="Nhập lại mật khẩu" autocomplete="new-password">
+      <div id="auth-reg-msg" class="auth-msg"></div>
+      <button type="button" id="auth-reg-btn" onclick="submitAuthRegistration()">Gửi yêu cầu đăng ký</button>
+      <button type="button" class="auth-link auth-back" onclick="showAuthPanel('login')">Quay lại đăng nhập</button>
+    </section>
+    <div id="auth-admin-panel" class="auth-extra" style="display:none"><h3>Yêu cầu cấp quyền</h3><div id="auth-admin-list">Đang tải…</div></div>
   </form>
 </div>
 <script>
-try { if (localStorage.getItem('dms_auth_user')) document.getElementById('auth-overlay').style.display = 'none'; } catch (e) {}
-document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(); document.getElementById('auth-err').textContent = 'Chưa tải được dịch vụ đăng nhập. Hãy kiểm tra mạng rồi thử lại.'; };
+// Firebase Authentication sẽ gắn trình xử lý đăng nhập khi SDK tải xong.
 </script>
 
 <script>
@@ -3788,7 +3895,86 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
     'auth/weak-password':'Mật khẩu mới quá yếu (tối thiểu 6 ký tự).','auth/too-many-requests':'Thao tác quá nhiều lần, hãy thử lại sau.',
     'auth/requires-recent-login':'Phiên đăng nhập đã cũ, hãy đăng xuất rồi đăng nhập lại.','auth/network-request-failed':'Lỗi mạng, hãy thử lại.'
   };
+  const REG_ERR = Object.assign({}, AUTH_ERR, {
+    'auth/email-already-in-use':'Email này đã được đăng ký.',
+    'auth/invalid-email':'Email không hợp lệ.',
+    'auth/weak-password':'Mật khẩu quá yếu (tối thiểu 6 ký tự).',
+    'auth/operation-not-allowed':'Chưa bật đăng nhập Email/Password trong Firebase.',
+    'auth/admin-restricted-operation':'Firebase đang tắt việc tạo tài khoản mới (Authentication > Settings > User actions).'
+  });
   const nameOf = u => (u && ((u.displayName && u.displayName.trim()) || (u.email ? u.email.split('@')[0] : ''))) || 'Tài khoản';
+  window.showAuthPanel = function(which){
+    const reg=$('auth-register-panel'), admin=$('auth-admin-panel');
+    if(reg) reg.style.display=which==='register'?'block':'none';
+    if(admin) admin.style.display=which==='admin'?'block':'none';
+    const login=$('auth-form'); if(login) login.querySelectorAll('#auth-email,#auth-pass,#auth-btn,.auth-links').forEach(x=>x.style.display=which==='login'?'':'none');
+    if(which==='register') $('auth-reg-name')?.focus();
+  };
+  window.submitAuthRegistration = async function(){
+    const email=($('auth-reg-email')?.value||'').trim(), name=($('auth-reg-name')?.value||'').trim();
+    const p1=$('auth-reg-pass')?.value||'', p2=$('auth-reg-pass2')?.value||'', msg=$('auth-reg-msg'), btn=$('auth-reg-btn');
+    const say=(t,ok=false)=>{if(msg){msg.textContent=t;msg.classList.toggle('ok',ok);}};
+    if(!email||!p1||!p2) return say('Vui lòng nhập đầy đủ email và mật khẩu.');
+    if(p1.length<6) return say('Mật khẩu tối thiểu 6 ký tự.');
+    if(p1!==p2) return say('Mật khẩu nhập lại không khớp.');
+    if(typeof window.dmsRegisterAccount!=='function') return say('Dịch vụ đăng ký chưa sẵn sàng. Vui lòng thử lại.');
+    btn.disabled=true; say('Đang gửi yêu cầu đăng ký…');
+    try{ await window.dmsRegisterAccount(email,p1,name); ['auth-reg-name','auth-reg-email','auth-reg-pass','auth-reg-pass2'].forEach(id=>$(id).value=''); say('Đã gửi yêu cầu. Tài khoản chỉ được truy cập sau khi quản trị viên phê duyệt.',true); }
+    catch(e){ const m={'auth/email-already-in-use':'Email này đã được đăng ký.','auth/invalid-email':'Email không hợp lệ.','auth/weak-password':'Mật khẩu quá yếu.','permission-denied':'Firebase chưa cho phép gửi yêu cầu đăng ký.','auth/operation-not-allowed':'Chưa bật Email/Password trong Firebase.'}; say(m[e?.code]||('Không đăng ký được: '+(e?.message||e?.code||'lỗi'))); }
+    finally{btn.disabled=false;}
+  };
+  window.forgotAuthPassword = async function(){
+    const email=($('auth-email')?.value||'').trim(), msg=$('auth-err'), api=window.dmsAuthApi;
+    if(!email) {msg.textContent='Nhập email vào ô Email trước, sau đó bấm Quên mật khẩu.'; $('auth-email')?.focus(); return;}
+    if(!api?.sendPasswordResetEmail){msg.textContent='Dịch vụ khôi phục mật khẩu chưa sẵn sàng.';return;}
+    try{await api.sendPasswordResetEmail(api.auth,email);msg.style.color='#15803d';msg.textContent='Nếu email tồn tại, hướng dẫn đặt lại mật khẩu sẽ được gửi đến hộp thư.';}
+    catch(e){msg.style.color='#dc2626';msg.textContent= e?.code==='auth/invalid-email'?'Email không hợp lệ.':'Không gửi được email khôi phục. Vui lòng thử lại.';}
+  };
+  window.loadAdminAccessRequests = async function(){
+    const out=$('dms-admin-access-list')||$('auth-admin-list');
+    if(!out){ console.warn('dms-admin-access-list not found'); return; }
+    out.textContent='Đang tải…';
+    try{
+      let rows;
+      if(typeof window.dmsAdminFetchAccessRequests==='function'){
+        rows = await window.dmsAdminFetchAccessRequests('pending');
+      } else if(window.dmsAuthApi && typeof window.dmsAuthApi.loadAccessRequests==='function'){
+        rows = await window.dmsAuthApi.loadAccessRequests();
+      } else {
+        out.textContent='Firebase chưa sẵn sàng. Đợi 2–3 giây rồi bấm Làm mới lại.';
+        return;
+      }
+      if(!rows.length){ out.textContent='Không có yêu cầu đang chờ.'; return; }
+      out.innerHTML='';
+      rows.forEach(r=>{
+        const el=document.createElement('div'); el.className='auth-request';
+        const info=document.createElement('div');
+        info.textContent=(r.name||r.email||r.uid)+' · '+(r.email||'')+' · '+(r.status||'pending');
+        el.appendChild(info);
+        if(r.status==='pending'){
+          ['approved','rejected'].forEach(st=>{
+            const b=document.createElement('button'); b.type='button';
+            b.className=st==='approved'?'auth-approve':'auth-reject';
+            b.textContent=st==='approved'?'Duyệt truy cập':'Từ chối';
+            b.onclick=async()=>{
+              b.disabled=true;
+              try{
+                if(window.dmsAuthApi&&window.dmsAuthApi.setAccessStatus) await window.dmsAuthApi.setAccessStatus(r.uid,st);
+                else if(window.dmsAdminSetAccessStatus) await window.dmsAdminSetAccessStatus(r.uid,st);
+                window.loadAdminAccessRequests();
+                if(typeof window.loadUsersAdminList==='function') window.loadUsersAdminList();
+              }catch(e){ b.disabled=false; alert('Không cập nhật được quyền: '+(e&&e.message||e)); }
+            };
+            el.appendChild(b);
+          });
+        }
+        out.appendChild(el);
+      });
+    }catch(e){
+      console.error(e);
+      out.textContent='Không đọc được yêu cầu: '+(e&&(e.code||e.message)||e)+'. Kiểm tra Rules (admin read/list accessRequests).';
+    }
+  };
   function setMsg(id, text, ok){ const el=$(id); if(!el) return; el.textContent=text||''; el.classList.toggle('ok', !!ok); }
   window.dmsSetAccountUser = function(user){
     const n = nameOf(user);
@@ -3799,14 +3985,15 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
     if($('account-name-input')) $('account-name-input').value = (user && user.displayName) || n;
   };
   window.toggleAccountPanel = function(which){
-    const ids = {rename:'account-panel-rename', password:'account-panel-password'};
+    const ids = {rename:'account-panel-rename', password:'account-panel-password', register:'account-panel-register'};
     Object.keys(ids).forEach(k => {
       const el = $(ids[k]); if(!el) return;
       el.style.display = (k===which && el.style.display==='none') ? 'block' : 'none';
     });
-    setMsg('account-name-msg',''); setMsg('account-pass-msg','');
+    setMsg('account-name-msg',''); setMsg('account-pass-msg',''); setMsg('account-reg-msg','');
     if(which==='rename' && $('account-panel-rename').style.display==='block') $('account-name-input').focus();
     if(which==='password' && $('account-panel-password').style.display==='block') $('account-pass-old').focus();
+    if(which==='register' && $('account-panel-register').style.display==='block') $('account-reg-email').focus();
   };
   window.saveAccountName = async function(){
     const api = window.dmsAuthApi, user = api && api.auth && api.auth.currentUser;
@@ -3840,17 +4027,223 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
     } catch(e){ setMsg('account-pass-msg', AUTH_ERR[e && e.code] || 'Không đổi được mật khẩu, hãy thử lại.'); }
     finally { btn.disabled = false; }
   };
-  window.migrateLegacyData = async function(){
-    if(typeof window.dmsMigrateLegacy !== 'function') return setMsg('account-migrate-msg','Chưa kết nối được dữ liệu, hãy kiểm tra mạng rồi thử lại.');
-    if(!confirm('Sao chép toàn bộ dữ liệu dùng chung cũ vào tài khoản này?\nBản cũ được giữ nguyên, các mục đã có trong tài khoản sẽ không bị ghi đè.')) return;
-    const btn = $('account-migrate-btn'); btn.disabled = true; setMsg('account-migrate-msg','Đang sao chép...', true);
+  /* ===== Đăng ký tài khoản mới ===== */
+  window.registerAccount = async function(){
+    const name = ($('account-reg-name').value || '').trim();
+    const email = ($('account-reg-email').value || '').trim();
+    const p1 = $('account-reg-pass').value, p2 = $('account-reg-pass2').value;
+    if(typeof window.dmsRegisterAccount !== 'function') return setMsg('account-reg-msg','Chưa kết nối được dịch vụ đăng nhập, hãy kiểm tra mạng rồi thử lại.');
+    if(!email || !p1 || !p2) return setMsg('account-reg-msg','Vui lòng nhập email và mật khẩu.');
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setMsg('account-reg-msg','Email không hợp lệ.');
+    if(p1.length < 6) return setMsg('account-reg-msg','Mật khẩu tối thiểu 6 ký tự.');
+    if(p1 !== p2) return setMsg('account-reg-msg','Mật khẩu nhập lại không khớp.');
+    const btn = $('account-reg-save'); btn.disabled = true; setMsg('account-reg-msg','Đang tạo tài khoản...', true);
     try {
-      const r = await window.dmsMigrateLegacy((kind, n) => setMsg('account-migrate-msg','Đang sao chép... ' + n + ' mục', true));
-      setMsg('account-migrate-msg','Hoàn tất: đã sao chép ' + r.copied + ' mục, bỏ qua ' + r.skipped + ' mục đã có.', true);
-    } catch(e){
-      setMsg('account-migrate-msg', (e && e.code === 'permission-denied') ? 'Không có quyền đọc dữ liệu cũ (kiểm tra Firestore Rules).' : 'Không chuyển được dữ liệu, hãy thử lại.');
-    } finally { btn.disabled = false; }
+      const r = await window.dmsRegisterAccount(email, p1, name);
+      ['account-reg-name','account-reg-email','account-reg-pass','account-reg-pass2'].forEach(id => { $(id).value = ''; });
+      setMsg('account-reg-msg','Đã tạo tài khoản ' + r.email + '. Dùng email và mật khẩu này để đăng nhập ở màn hình đăng nhập. Bạn vẫn đang ở tài khoản hiện tại.', true);
+    } catch(e){ setMsg('account-reg-msg', REG_ERR[e && e.code] || 'Không tạo được tài khoản, hãy thử lại.'); }
+    finally { btn.disabled = false; }
   };
+
+  /* ===== Sao lưu & khôi phục dữ liệu ===== */
+  const BK_APP = 'DMS-LE-HOANG', BK_VER = 1;
+  const BK_META = ['_ts','rev','updatedAt','updatedBy','deleted','deletedAt','_firestoreDocId'];
+  const bkStrip = d => { const o = {}; Object.keys(d).forEach(k => { if(BK_META.indexOf(k) < 0) o[k] = d[k]; }); return o; };
+  const bkStable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x)) ? Object.keys(x).sort().reduce((a, key) => { a[key] = x[key]; return a; }, {}) : x);
+  const pad2 = n => String(n).padStart(2, '0');
+  function fmtDT(v){ const d = new Date(v); if(isNaN(d.getTime())) return '--'; return pad2(d.getDate()) + '/' + pad2(d.getMonth()+1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function currentEmail(){ const api = window.dmsAuthApi; const u = api && api.auth && api.auth.currentUser; return (u && u.email) || ''; }
+  function curData(){
+    const L = a => Array.isArray(a) ? a.filter(x => x && typeof x === 'object') : [];
+    return {
+      inventory: L(typeof inventoryData !== 'undefined' ? inventoryData : []),
+      orders: L(typeof ordersData !== 'undefined' ? ordersData : []),
+      customers: L(typeof customersData !== 'undefined' ? customersData : []),
+      targets: (typeof targetsData !== 'undefined' && targetsData && typeof targetsData === 'object') ? targetsData : {}
+    };
+  }
+  function renderLastBackup(){
+    const el = $('account-backup-last'); if(!el) return;
+    let t = null; try { t = localStorage.getItem('dms_last_backup'); } catch(e){}
+    el.textContent = t ? ('Lần sao lưu gần nhất trên thiết bị này: ' + fmtDT(t)) : 'Chưa sao lưu lần nào trên thiết bị này.';
+  }
+  async function saveBackupFile(name, text){
+    const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if(mobile && navigator.canShare && typeof File === 'function'){
+      try {
+        const file = new File([text], name, { type: 'application/json' });
+        if(navigator.canShare({ files: [file] })){ await navigator.share({ files: [file], title: name }); return 'shared'; }
+      } catch(e){ if(e && e.name === 'AbortError') return 'cancelled'; }
+    }
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return 'downloaded';
+  }
+  window.backupAccountData = async function(){
+    const btn = $('account-backup-btn'); btn.disabled = true; setMsg('account-backup-msg','');
+    try {
+      const c = curData();
+      const counts = { inventory: c.inventory.length, orders: c.orders.length, customers: c.customers.length, targets: Object.keys(c.targets).length };
+      if(!counts.inventory && !counts.orders && !counts.customers && !counts.targets) return setMsg('account-backup-msg','Chưa có dữ liệu nào để sao lưu. Nếu vừa đăng nhập, hãy đợi dữ liệu tải xong rồi thử lại.');
+      let visit = {}; try { visit = (typeof getCustomerVisitStatus === 'function') ? getCustomerVisitStatus() : {}; } catch(e){}
+      const now = new Date();
+      const out = {
+        app: BK_APP, version: BK_VER, createdAt: now.toISOString(), account: currentEmail(), counts: counts,
+        data: { inventory: c.inventory.map(bkStrip), orders: c.orders.map(bkStrip), customers: c.customers.map(bkStrip), targets: c.targets, visitStatus: visit }
+      };
+      const name = 'DMS_saoluu_' + now.getFullYear() + '-' + pad2(now.getMonth()+1) + '-' + pad2(now.getDate()) + '_' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
+      const how = await saveBackupFile(name, JSON.stringify(out));
+      if(how === 'cancelled') return setMsg('account-backup-msg','Đã hủy, chưa lưu file sao lưu.');
+      try { localStorage.setItem('dms_last_backup', now.toISOString()); } catch(e){}
+      renderLastBackup();
+      setMsg('account-backup-msg','Đã sao lưu ' + counts.inventory + ' sản phẩm, ' + counts.orders + ' đơn hàng, ' + counts.customers + ' khách hàng, ' + counts.targets + ' tháng chỉ tiêu (file ' + name + ').' + (how === 'downloaded' ? ' File nằm trong thư mục Tải xuống của thiết bị.' : ''), true);
+    } catch(e){ console.error('Backup error:', e); setMsg('account-backup-msg','Không sao lưu được, hãy thử lại.'); }
+    finally { btn.disabled = false; }
+  };
+
+  window.pickRestoreFile = function(){
+    if(typeof window.dmsRestoreToCloud !== 'function') return setMsg('account-backup-msg','Chưa kết nối được dịch vụ đồng bộ, hãy kiểm tra mạng, mở lại ứng dụng rồi thử lại.');
+    setMsg('account-backup-msg','');
+    $('account-restore-file').click();
+  };
+
+  // So file sao lưu với dữ liệu hiện có: mục nào chưa có hoặc khác thì đưa vào danh sách khôi phục
+  function buildRestorePlan(obj){
+    const d = obj.data, cur = curData();
+    const cut = new Date(); cut.setFullYear(cut.getFullYear() - 1); cut.setHours(0,0,0,0);
+    const tooOld = o => { if(!o.date) return false; const dt = new Date(o.date); return !isNaN(dt.getTime()) && dt < cut; };
+    const kinds = {};
+    ['inventory','orders','customers'].forEach(k => {
+      const incoming = new Map();
+      (Array.isArray(d[k]) ? d[k] : []).forEach(x => {
+        if(!x || typeof x !== 'object' || Array.isArray(x) || x.id === undefined || x.id === null || x.id === '') return;
+        const o = bkStrip(x);
+        if(k === 'orders') o.items = Array.isArray(o.items) ? o.items.filter(it => it && typeof it === 'object') : [];
+        incoming.set(String(o.id), o);
+      });
+      let skippedOld = 0;
+      if(k === 'orders') incoming.forEach((o, id) => { if(tooOld(o)){ incoming.delete(id); skippedOld++; } });
+      const curMap = new Map(cur[k].map(x => [String(x.id), x]));
+      const rows = []; let add = 0, upd = 0;
+      incoming.forEach((doc, id) => {
+        const c = curMap.get(id);
+        if(!c){ add++; rows.push(doc); }
+        else if(!Object.keys(doc).every(f => bkStable(doc[f]) === bkStable(c[f]))){ upd++; rows.push(doc); }
+      });
+      kinds[k] = { total: incoming.size, add: add, upd: upd, rows: rows, skippedOld: skippedOld };
+    });
+    const trows = []; let tAdd = 0, tUpd = 0, tTotal = 0;
+    const tin = (d.targets && typeof d.targets === 'object' && !Array.isArray(d.targets)) ? d.targets : {};
+    Object.keys(tin).forEach(m => {
+      const t = tin[m]; if(!/^\d{4}-\d{2}$/.test(m) || !t || typeof t !== 'object') return;
+      const lv = Number(t.targetLevel);
+      const n = { month: m, khoan: Number(t.khoan) || 0, dmsInput: Number(t.dmsInput) || 0, targetLevel: [80,100,115].indexOf(lv) >= 0 ? lv : 100 };
+      tTotal++;
+      const c = cur.targets[m];
+      if(!c){ tAdd++; trows.push(n); }
+      else if((Number(c.khoan) || 0) !== n.khoan || (Number(c.dmsInput) || 0) !== n.dmsInput || ([80,100,115].indexOf(Number(c.targetLevel)) >= 0 ? Number(c.targetLevel) : 100) !== n.targetLevel){ tUpd++; trows.push(n); }
+    });
+    kinds.targets = { total: tTotal, add: tAdd, upd: tUpd, rows: trows, skippedOld: 0 };
+    const changes = ['inventory','orders','customers','targets'].reduce((n, k) => n + kinds[k].rows.length, 0);
+    return { when: obj.createdAt, account: obj.account || '', kinds: kinds, visit: d.visitStatus, changes: changes };
+  }
+
+  function mergeVisitStatus(incoming){
+    if(!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return;
+    let cur = {}; try { cur = getCustomerVisitStatus(); } catch(e){}
+    let ch = false;
+    Object.keys(incoming).forEach(day => {
+      const m = incoming[day];
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(day) || !m || typeof m !== 'object') return;
+      Object.keys(m).forEach(id => { if(m[id] === true){ (cur[day] = cur[day] || {})[id] = true; ch = true; } });
+    });
+    if(ch) safeSetItem('dms_customer_visit_status', JSON.stringify(cur));
+  }
+
+  // Ghi vào dữ liệu trên máy rồi đẩy lên cloud
+  async function applyRestore(plan){
+    const k = plan.kinds;
+    if(k.inventory.rows.length){
+      const m = new Map(inventoryData.map(x => [String(x.id), x]));
+      k.inventory.rows.forEach(doc => m.set(String(doc.id), Object.assign({}, m.get(String(doc.id)) || {}, doc)));
+      inventoryData = sanitizeInventory(Array.from(m.values())); sortInventory();
+      safeSetItem('dms_inventory', JSON.stringify(inventoryData));
+    }
+    if(k.orders.rows.length){
+      const m = new Map(ordersData.map(x => [String(x.id), x]));
+      k.orders.rows.forEach(doc => m.set(String(doc.id), Object.assign({}, m.get(String(doc.id)) || {}, doc)));
+      ordersData = sanitizeOrders(Array.from(m.values()));
+      safeSetItem('dms_orders', JSON.stringify(ordersData));
+    }
+    if(k.customers.rows.length){
+      const m = new Map(customersData.map(x => [String(x.id), x]));
+      k.customers.rows.forEach(doc => { const id = String(doc.id), old = m.get(id) || {}; m.set(id, Object.assign({}, old, doc, { _firestoreDocId: old._firestoreDocId || id })); });
+      customersData = Array.from(m.values());
+      safeSetItem('dms_customers', JSON.stringify(customersData));
+      const ids = new Set(k.customers.rows.map(c => String(c.id)));
+      const del = safeParse('dms_deleted_customer_ids', []).map(String);
+      const keep = del.filter(x => !ids.has(x));
+      if(keep.length !== del.length) safeSetItem('dms_deleted_customer_ids', JSON.stringify(keep));
+    }
+    if(k.targets.rows.length){
+      k.targets.rows.forEach(t => { targetsData[t.month] = Object.assign({}, targetsData[t.month] || {}, { khoan: t.khoan, dmsInput: t.dmsInput, targetLevel: t.targetLevel }); });
+      safeSetItem('dms_targets', JSON.stringify(targetsData));
+    }
+    mergeVisitStatus(plan.visit);
+    const push = { inventory: k.inventory.rows, orders: k.orders.rows, customers: k.customers.rows, targets: k.targets.rows };
+    return window.dmsRestoreToCloud(push, (done, total) => setMsg('account-backup-msg','Đang ghi lên cloud... ' + done + '/' + total, true));
+  }
+
+  function readFileText(f){
+    return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result || '')); r.onerror = () => rej(r.error || new Error('read')); r.readAsText(f); });
+  }
+
+  window.restoreAccountData = async function(input){
+    const f = input && input.files && input.files[0];
+    if(input) input.value = '';
+    if(!f) return;
+    if(typeof window.dmsRestoreToCloud !== 'function') return setMsg('account-backup-msg','Chưa kết nối được dịch vụ đồng bộ, hãy kiểm tra mạng, mở lại ứng dụng rồi thử lại.');
+    if(f.size > 60 * 1024 * 1024) return setMsg('account-backup-msg','File quá lớn, không phải file sao lưu của ứng dụng.');
+    const btnB = $('account-backup-btn'), btnR = $('account-restore-btn');
+    btnB.disabled = true; btnR.disabled = true; setMsg('account-backup-msg','Đang đọc file...', true);
+    try {
+      let obj;
+      try { obj = JSON.parse(await readFileText(f)); } catch(e){ return setMsg('account-backup-msg','File không đọc được: đây không phải file sao lưu (.json) hợp lệ.'); }
+      if(!obj || obj.app !== BK_APP || !obj.data || typeof obj.data !== 'object') return setMsg('account-backup-msg','Đây không phải file sao lưu của ứng dụng DMS này.');
+      if(Number(obj.version) > BK_VER) return setMsg('account-backup-msg','File sao lưu được tạo bởi phiên bản mới hơn, hãy cập nhật ứng dụng rồi thử lại.');
+      const plan = buildRestorePlan(obj), k = plan.kinds;
+      if(!plan.changes){
+        return setMsg('account-backup-msg','Dữ liệu hiện tại đã có đủ mọi mục trong bản sao lưu, không cần khôi phục.', true);
+      }
+      const line = (label, x) => '• ' + label + ': ' + x.total + ' trong file (thêm lại ' + x.add + ', cập nhật ' + x.upd + ')';
+      let msg = 'Khôi phục từ bản sao lưu ngày ' + fmtDT(plan.when) + '?\n\n' +
+        line('Sản phẩm', k.inventory) + '\n' + line('Đơn hàng', k.orders) + '\n' + line('Khách hàng', k.customers) + '\n' + line('Chỉ tiêu (tháng)', k.targets);
+      if(k.orders.skippedOld) msg += '\n\n' + k.orders.skippedOld + ' đơn cũ hơn 1 năm sẽ không được khôi phục (ứng dụng tự xóa đơn quá 1 năm).';
+      const me = currentEmail();
+      if(plan.account && me && plan.account.toLowerCase() !== me.toLowerCase()) msg += '\n\nLưu ý: file này được sao lưu từ tài khoản ' + plan.account + ', còn bạn đang đăng nhập ' + me + '.';
+      msg += '\n\nDữ liệu hiện có được giữ nguyên; chỉ các mục trùng mã mới lấy theo bản sao lưu.';
+      if(!confirm(msg)){ return setMsg('account-backup-msg','Đã hủy khôi phục.'); }
+      setMsg('account-backup-msg','Đang khôi phục...', true);
+      const stats = await applyRestore(plan);
+      const add = k.inventory.add + k.orders.add + k.customers.add + k.targets.add;
+      const upd = k.inventory.upd + k.orders.upd + k.customers.upd + k.targets.upd;
+      let tail;
+      if(stats.failed) tail = ' ' + stats.failed + ' mục chưa ghi được lên cloud (dữ liệu vẫn có trên thiết bị).';
+      else if(stats.pending) tail = ' ' + stats.pending + ' mục chưa xác nhận với cloud (mạng yếu), sẽ tự đồng bộ khi có mạng.';
+      else tail = ' Đã đồng bộ lên cloud.';
+      setMsg('account-backup-msg','Đã khôi phục: thêm lại ' + add + ', cập nhật ' + upd + ' mục.' + tail + ' Ứng dụng sẽ tự tải lại...', !stats.failed);
+      setTimeout(() => location.reload(), (stats.failed || stats.pending) ? 5000 : 2200);
+    } catch(e){
+      console.error('Restore error:', e);
+      setMsg('account-backup-msg','Không khôi phục được, hãy thử lại. (' + ((e && (e.code || e.message)) || 'lỗi không xác định') + ')');
+    } finally { btnB.disabled = false; btnR.disabled = false; }
+  };
+  renderLastBackup();
+
   window.accountLogout = async function(){
     if(!confirm('Đăng xuất khỏi tài khoản này?')) return;
     const api = window.dmsAuthApi;
@@ -3860,6 +4253,305 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
   };
 })();
 </script>
+
+<script>
+(function(){
+  const TAB_LABELS = {
+    order: 'Len don', dashboard: 'Dashboard', inventory: 'Kho hang',
+    history: 'Lich su', stats: 'Thong ke', customers: 'Khach hang / Tuyen', account: 'Tai khoan'
+  };
+  // Nhan tieng Viet day du
+  TAB_LABELS.order = 'Lên đơn';
+  TAB_LABELS.dashboard = 'Dashboard';
+  TAB_LABELS.inventory = 'Kho hàng';
+  TAB_LABELS.history = 'Lịch sử';
+  TAB_LABELS.stats = 'Thống kê';
+  TAB_LABELS.customers = 'Khách hàng / Tuyến';
+  TAB_LABELS.account = 'Tài khoản';
+
+  const TAB_KEYS = Object.keys(TAB_LABELS);
+  let selectedUid = null;
+  let usersCache = [];
+  const $ = function(id){ return document.getElementById(id); };
+
+  function setMsg(t, ok){
+    const el = $('users-admin-msg');
+    if(!el) return;
+    el.textContent = t || '';
+    el.classList.toggle('ok', !!ok);
+  }
+  function escapeHtml(s){
+    return String(s || '').replace(/[&<>"']/g, function(c){
+      return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
+    });
+  }
+  function badge(status, disabled){
+    if(disabled) return '<span class="badge badge-no">Đã khóa</span>';
+    if(status === 'approved') return '<span class="badge badge-ok">Đã duyệt</span>';
+    if(status === 'pending') return '<span class="badge badge-wait">Chờ duyệt</span>';
+    return '<span class="badge badge-no">Từ chối</span>';
+  }
+  function btn(label, cls, onClick){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    b.onclick = onClick;
+    return b;
+  }
+  async function fetchRows(mode){
+    if(typeof window.dmsAdminFetchAccessRequests === 'function'){
+      return await window.dmsAdminFetchAccessRequests(mode);
+    }
+    if(window.dmsAuthApi){
+      if(mode === 'pending' && window.dmsAuthApi.loadAccessRequests) return await window.dmsAuthApi.loadAccessRequests();
+      if(mode === 'all' && window.dmsAuthApi.loadAllUsers) return await window.dmsAuthApi.loadAllUsers();
+    }
+    throw new Error('Firebase chưa sẵn sàng');
+  }
+
+  window.loadUsersAdminList = async function(){
+    const out = $('users-admin-list');
+    if(!out){ console.warn('users-admin-list missing'); return; }
+    out.textContent = 'Đang tải…';
+    setMsg('Đang tải danh sách…');
+    try{
+      if(window.dmsIsAdmin === false){
+        out.textContent = 'Chỉ quản trị viên mới dùng được mục này.';
+        setMsg('');
+        return;
+      }
+      const rows = await fetchRows('all');
+      usersCache = Array.isArray(rows) ? rows : [];
+      if(!usersCache.length){
+        out.innerHTML = '<p style="font-size:13px;color:var(--text-muted);margin:0">Chưa có document nào trong collection <code>accessRequests</code>.</p>'
+          + '<p style="font-size:12.5px;color:var(--text-muted);margin:8px 0 0">User chỉ hiện khi có bản ghi trên Firestore. Hãy để user đăng ký từ màn hình Đăng ký, hoặc tạo tay document ID = UID trong Console.</p>';
+        setMsg('accessRequests trống');
+        return;
+      }
+      out.innerHTML = '';
+      usersCache.forEach(function(u){
+        const row = document.createElement('div');
+        row.className = 'user-row';
+        const meta = document.createElement('div');
+        meta.className = 'user-meta';
+        meta.innerHTML = '<strong>' + escapeHtml(u.name || u.email || u.uid) + '</strong>'
+          + '<span>' + escapeHtml(u.email || '') + ' · UID: ' + escapeHtml(String(u.uid || '').slice(0, 12)) + '…</span> '
+          + badge(u.status, u.disabled);
+        const acts = document.createElement('div');
+        acts.className = 'user-actions';
+        acts.appendChild(btn('Chi tiết / Phân quyền', 'btn btn-primary btn-sm', function(){ openUserAdminDetail(u.uid); }));
+        acts.appendChild(btn('Gửi email đặt lại MK', 'btn btn-secondary btn-sm', function(){ adminResetPassword(u.email); }));
+        acts.appendChild(btn('Truy cập nhanh', 'btn btn-secondary btn-sm', function(){ quickAccessUser(u); }));
+        acts.appendChild(btn(u.disabled ? 'Mở lại' : 'Khóa tài khoản', u.disabled ? 'btn btn-success btn-sm' : 'btn btn-secondary btn-sm', function(){ toggleUserDisabled(u); }));
+        acts.appendChild(btn('Xóa quyền', 'btn btn-danger btn-sm', function(){ deleteUserAccess(u); }));
+        row.appendChild(meta);
+        row.appendChild(acts);
+        out.appendChild(row);
+      });
+      setMsg('Có ' + usersCache.length + ' người dùng trong accessRequests.', true);
+    }catch(e){
+      const code = (e && (e.code || e.message)) || 'unknown';
+      out.innerHTML = '<p style="color:#b91c1c;margin:0">Không tải được danh sách user.</p>'
+        + '<p style="font-size:12.5px;color:var(--text-muted);margin:8px 0 0">Mã lỗi: <code>' + escapeHtml(String(code)) + '</code></p>'
+        + '<p style="font-size:12.5px;color:var(--text-muted);margin:6px 0 0">Nếu <code>permission-denied</code>: Rules chặn admin đọc accessRequests, hoặc email admin không khớp.</p>';
+      setMsg('Lỗi: ' + code);
+      console.error('loadUsersAdminList', e);
+    }
+  };
+
+  window.closeUserAdminDetail = function(){
+    const d = $('users-admin-detail');
+    if(d) d.style.display = 'none';
+    selectedUid = null;
+  };
+
+  window.openUserAdminDetail = function(uid){
+    const u = usersCache.find(function(x){ return String(x.uid) === String(uid); });
+    if(!u) return setMsg('Không tìm thấy user.');
+    selectedUid = u.uid;
+    const box = $('users-admin-detail');
+    const body = $('users-admin-detail-body');
+    if(!box || !body) return;
+    const perms = Object.assign({
+      order:true, dashboard:true, inventory:true, history:true, stats:true, customers:true, account:true
+    }, u.permissions || {});
+
+    body.innerHTML = '';
+    const head = document.createElement('p');
+    head.style.cssText = 'margin:0 0 8px;font-size:13px';
+    head.innerHTML = '<strong>' + escapeHtml(u.name || '—') + '</strong> · ' + escapeHtml(u.email || '');
+    body.appendChild(head);
+
+    const label = document.createElement('div');
+    label.className = 'account-label';
+    label.textContent = 'Quyền chỉnh sửa theo tab';
+    body.appendChild(label);
+
+    const hint = document.createElement('p');
+    hint.style.cssText = 'font-size:12px;color:var(--text-muted);margin:4px 0 8px';
+    hint.textContent = 'Bỏ chọn = chỉ xem (ẩn nút thêm/sửa/xóa trên tab đó).';
+    body.appendChild(hint);
+
+    const grid = document.createElement('div');
+    grid.className = 'perm-grid';
+    TAB_KEYS.forEach(function(k){
+      const lab = document.createElement('label');
+      lab.className = 'perm-item';
+      const inp = document.createElement('input');
+      inp.type = 'checkbox';
+      inp.setAttribute('data-perm', k);
+      inp.checked = perms[k] !== false;
+      lab.appendChild(inp);
+      lab.appendChild(document.createTextNode(' ' + TAB_LABELS[k]));
+      grid.appendChild(lab);
+    });
+    body.appendChild(grid);
+
+    const actions = document.createElement('div');
+    actions.className = 'account-actions';
+    actions.style.marginTop = '8px';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn btn-primary btn-sm';
+    saveBtn.textContent = 'Lưu phân quyền';
+    saveBtn.onclick = async function(){
+      const next = {};
+      body.querySelectorAll('input[data-perm]').forEach(function(inp){
+        next[inp.getAttribute('data-perm')] = !!inp.checked;
+      });
+      saveBtn.disabled = true;
+      setMsg('Đang lưu phân quyền…');
+      try{
+        if(!window.dmsAuthApi || !window.dmsAuthApi.saveUserPermissions) throw new Error('API chưa sẵn sàng');
+        await window.dmsAuthApi.saveUserPermissions(u.uid, next);
+        u.permissions = next;
+        setMsg('Đã lưu phân quyền cho ' + (u.email || u.uid) + '.', true);
+        window.loadUsersAdminList();
+      }catch(e){
+        setMsg('Không lưu được phân quyền: ' + (e && e.message || e));
+      }finally{
+        saveBtn.disabled = false;
+      }
+    };
+    actions.appendChild(saveBtn);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn btn-secondary btn-sm';
+    resetBtn.textContent = 'Gửi email đặt lại mật khẩu';
+    resetBtn.onclick = function(){ window.adminResetPassword(u.email); };
+    actions.appendChild(resetBtn);
+    body.appendChild(actions);
+
+    const note = document.createElement('p');
+    note.style.cssText = 'font-size:12px;color:var(--text-muted);margin-top:10px';
+    note.textContent = 'Lưu ý: Đổi mật khẩu trực tiếp cho user khác cần Firebase Admin SDK / Cloud Function. Hiện tại admin gửi email đặt lại mật khẩu tới hộp thư của user.';
+    body.appendChild(note);
+
+    box.style.display = 'block';
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  window.adminResetPassword = async function(email){
+    if(!email) return setMsg('User không có email.');
+    if(!confirm('Gửi email đặt lại mật khẩu tới ' + email + '?')) return;
+    try{
+      if(!window.dmsAuthApi || !window.dmsAuthApi.sendResetPassword) throw new Error('API chưa sẵn sàng');
+      await window.dmsAuthApi.sendResetPassword(email);
+      setMsg('Đã gửi email đặt lại mật khẩu tới ' + email + '.', true);
+    }catch(e){
+      setMsg('Không gửi được email: ' + (e && (e.message || e.code) || e));
+    }
+  };
+
+  window.toggleUserDisabled = async function(u){
+    const disable = !u.disabled;
+    const msg = disable
+      ? ('Khóa tài khoản ' + (u.email || u.uid) + '? User sẽ không đăng nhập được.')
+      : ('Mở lại tài khoản ' + (u.email || u.uid) + '?');
+    if(!confirm(msg)) return;
+    try{
+      if(!window.dmsAuthApi || !window.dmsAuthApi.setUserDisabled) throw new Error('API chưa sẵn sàng');
+      await window.dmsAuthApi.setUserDisabled(u.uid, disable);
+      setMsg(disable ? 'Đã khóa tài khoản.' : 'Đã mở lại tài khoản.', true);
+      window.loadUsersAdminList();
+      window.closeUserAdminDetail();
+    }catch(e){
+      setMsg('Không cập nhật được: ' + (e && e.message || e));
+    }
+  };
+
+  window.deleteUserAccess = async function(u){
+    if(!confirm('Xóa quyền truy cập của ' + (u.email || u.uid) + '?\nTài khoản Auth vẫn còn trên Firebase (cần Console/Admin SDK để xóa hẳn), nhưng user không vào được app.')) return;
+    try{
+      if(!window.dmsAuthApi || !window.dmsAuthApi.deleteUserAccess) throw new Error('API chưa sẵn sàng');
+      await window.dmsAuthApi.deleteUserAccess(u.uid);
+      setMsg('Đã xóa quyền truy cập.', true);
+      window.loadUsersAdminList();
+      window.closeUserAdminDetail();
+    }catch(e){
+      setMsg('Không xóa được: ' + (e && e.message || e));
+    }
+  };
+
+  window.quickAccessUser = function(u){
+    const email = u.email || '';
+    const tip = 'Firebase web client không cho phép admin đăng nhập hộ tài khoản khác.\n\nCách truy cập nhanh:\n1) Gửi email đặt lại mật khẩu cho user\n2) Đăng xuất tài khoản admin\n3) Đăng nhập bằng email: ' + email + '\n\nSao chép email vào clipboard?';
+    if(confirm(tip) && email && navigator.clipboard){
+      navigator.clipboard.writeText(email).then(function(){
+        setMsg('Đã sao chép email ' + email + '. Đăng xuất rồi đăng nhập bằng email này.', true);
+      }).catch(function(){ setMsg('Email: ' + email); });
+    } else if(email){
+      setMsg('Email tài khoản: ' + email);
+    }
+  };
+
+  window.canEditTab = function(tabKey){
+    if(window.dmsIsAdmin) return true;
+    const p = window.dmsTabPermissions || {};
+    return p[tabKey] !== false;
+  };
+
+  window.applyTabPermissions = function(tabId){
+    const map = {
+      'tab-order':'order','tab-dashboard':'dashboard','tab-inventory':'inventory',
+      'tab-history':'history','tab-stats':'stats','tab-customers':'customers','tab-account':'account'
+    };
+    const key = map[tabId] || String(tabId || '').replace(/^tab-/, '');
+    const can = window.canEditTab(key);
+    document.body.classList.toggle('perm-readonly', !can && !window.dmsIsAdmin);
+    document.querySelectorAll('[data-perm-write]').forEach(function(el){
+      const t = el.getAttribute('data-perm-write');
+      const ok = window.canEditTab(t);
+      el.classList.toggle('perm-hide-write', !ok);
+      if(el.tagName === 'BUTTON' || el.tagName === 'INPUT') el.disabled = !ok;
+    });
+  };
+
+  document.addEventListener('DOMContentLoaded', function(){
+    setTimeout(function(){
+      ['saveFinalOrder','addTempItem','saveDashboardTargets','openAddProductModal','saveCustomer','deleteCustomer'].forEach(function(name){
+        const tabKey = ({
+          saveFinalOrder:'order', addTempItem:'order', saveDashboardTargets:'dashboard',
+          openAddProductModal:'inventory', saveCustomer:'customers', deleteCustomer:'customers'
+        })[name];
+        const fn = window[name];
+        if(typeof fn !== 'function' || !tabKey) return;
+        window[name] = function(){
+          if(!window.canEditTab(tabKey)){
+            alert('Tài khoản của bạn không có quyền chỉnh sửa tab này. Liên hệ quản trị viên.');
+            return;
+          }
+          return fn.apply(this, arguments);
+        };
+      });
+    }, 0);
+  });
+})();
+</script>
+
 <script type="module">
         const FB = "https://www.gstatic.com/firebasejs/12.18.0/";
         const firebaseConfig = {
@@ -3901,13 +4593,34 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
             fbStarting = true;
             try {
                 const [appMod, fsMod, authMod] = await Promise.all([import(FB + "firebase-app.js"), import(FB + "firebase-firestore.js"), import(FB + "firebase-auth.js")]);
-                const { initializeApp, getApp } = appMod;
-                const { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, onSnapshot, doc, setDoc, deleteDoc, query, where, getDocs, increment } = fsMod;
+                const { initializeApp, getApp, deleteApp } = appMod;
+                const { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, onSnapshot, doc, setDoc, updateDoc, getDoc, deleteDoc, query, where, getDocs, increment } = fsMod;
                 let app;
                 try { app = initializeApp(firebaseConfig); } catch (e) { app = getApp(); }
                 // Cổng đăng nhập: chưa đăng nhập thì chưa mở kết nối Firestore
-                const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider } = authMod;
+                const { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider, createUserWithEmailAndPassword, sendPasswordResetEmail, initializeAuth, inMemoryPersistence } = authMod;
                 const auth = getAuth(app);
+                // Đăng ký phải khả dụng cả khi chưa có phiên đăng nhập chính.
+                window.dmsRegisterAccount = async function (email, password, displayName) {
+                    const secApp = initializeApp(firebaseConfig, 'dms-register-' + Date.now());
+                    try {
+                        const secAuth = initializeAuth(secApp, { persistence: inMemoryPersistence });
+                        const cred = await createUserWithEmailAndPassword(secAuth, String(email||'').trim(), password);
+                        if (displayName) { try { await updateProfile(cred.user, { displayName }); } catch (_) {} }
+                        const secDb=getFirestore(secApp);
+                        const em = String(cred.user.email || email || '').trim();
+                        await setDoc(doc(secDb,'accessRequests',cred.user.uid),{
+                          uid:cred.user.uid,
+                          email:em,
+                          name:displayName||'',
+                          status:'pending',
+                          disabled:false,
+                          createdAt:Date.now(),
+                          permissions:{ order:true, dashboard:true, inventory:true, history:true, stats:true, customers:true, account:true }
+                        });
+                        return { uid: cred.user.uid, email: em };
+                    } finally { try { await deleteApp(secApp); } catch (_) {} }
+                };
                 const authUser = await new Promise(res => { const un = onAuthStateChanged(auth, u => { un(); res(u); }); });
                 try {
                     const cachedUid = localStorage.getItem('dms_auth_uid');
@@ -3919,13 +4632,124 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                         }
                     }
                 } catch (e) {}
-                bindAuthUi(auth, signInWithEmailAndPassword, signOut, authUser, { updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider });
+                const ADMIN_EMAIL = 'hoanghx@gmail.com';
+                const isAdmin = !!(authUser && (authUser.email||'').toLowerCase()===ADMIN_EMAIL);
+                if(isAdmin){
+                    const navU=document.getElementById('nav-users-admin'); if(navU) navU.style.display='';
+                }
+                // Dùng 1 instance Firestore cho cả accessRequests và data
+                let accessDb;
+                try { accessDb = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
+                catch (e) { accessDb = getFirestore(app); }
+                window.__dmsAccessDb = accessDb;
+                const DEFAULT_TAB_PERMS = { order:true, dashboard:true, inventory:true, history:true, stats:true, customers:true, account:true };
+
+                async function fetchAccessRows(mode){
+                  // source: server để tránh cache local trống/cũ
+                  const colRef = collection(accessDb, 'accessRequests');
+                  let snap;
+                  try {
+                    snap = await getDocs(colRef);
+                  } catch (err) {
+                    console.error('getDocs accessRequests failed', err);
+                    throw err;
+                  }
+                  const rows = [];
+                  snap.forEach(d => {
+                    const x = d.data() || {};
+                    const row = Object.assign({}, x, { uid: d.id });
+                    if (mode === 'pending') {
+                      if (row.status === 'pending') rows.push(row);
+                    } else {
+                      rows.push(row);
+                    }
+                  });
+                  if (mode !== 'pending') {
+                    const rank = s => s === 'pending' ? 0 : s === 'approved' ? 1 : 2;
+                    rows.sort((a,b) => {
+                      const rd = rank(a.status) - rank(b.status);
+                      return rd || String(a.email||'').localeCompare(String(b.email||''));
+                    });
+                  }
+                  return rows;
+                }
+                window.dmsAdminFetchAccessRequests = fetchAccessRows;
+                window.dmsAdminSetAccessStatus = async (uid, status) => {
+                  const patch = { status, reviewedAt: Date.now(), reviewedBy: (auth.currentUser && auth.currentUser.email) || ADMIN_EMAIL };
+                  if (status === 'approved') {
+                    const cur = await getDoc(doc(accessDb, 'accessRequests', uid));
+                    const data = cur.exists() ? (cur.data() || {}) : {};
+                    if (!data.permissions) patch.permissions = DEFAULT_TAB_PERMS;
+                    patch.disabled = false;
+                  }
+                  return updateDoc(doc(accessDb, 'accessRequests', uid), patch);
+                };
+
+                const accessApi = {
+                    updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider, sendPasswordResetEmail,
+                    loadAccessRequests: () => fetchAccessRows('pending'),
+                    loadAllUsers: () => fetchAccessRows('all'),
+                    setAccessStatus: window.dmsAdminSetAccessStatus,
+                    saveUserPermissions: async (uid, permissions) => updateDoc(doc(accessDb,'accessRequests',uid),{permissions, permUpdatedAt:Date.now(), permUpdatedBy:auth.currentUser?.email||ADMIN_EMAIL}),
+                    setUserDisabled: async (uid, disabled) => updateDoc(doc(accessDb,'accessRequests',uid),{disabled:!!disabled, status: disabled ? 'rejected' : 'approved', reviewedAt:Date.now(), reviewedBy:auth.currentUser?.email||ADMIN_EMAIL}),
+                    deleteUserAccess: async (uid) => updateDoc(doc(accessDb,'accessRequests',uid),{status:'rejected', disabled:true, deletedAt:Date.now(), reviewedAt:Date.now(), reviewedBy:auth.currentUser?.email||ADMIN_EMAIL}),
+                    sendResetPassword: async (email) => sendPasswordResetEmail(auth, email)
+                };
+                window.dmsIsAdmin = isAdmin;
+                window.dmsTabPermissions = isAdmin ? Object.assign({}, DEFAULT_TAB_PERMS, {users:true}) : Object.assign({}, DEFAULT_TAB_PERMS);
+                bindAuthUi(auth, signInWithEmailAndPassword, signOut, authUser, accessApi);
                 if (!authUser) return;
+                // Admin hiện tại được giữ quyền truy cập; tài khoản mới phải được duyệt trước khi mở dữ liệu DMS.
+                if (!isAdmin) {
+                    try {
+                        const req=await getDoc(doc(accessDb,'accessRequests',authUser.uid));
+                        const data=req.exists()?(req.data()||{}):{};
+                        const status=data.status||'pending';
+                        if(data.disabled || status==='rejected'){
+                            await signOut(auth);
+                            const ov=document.getElementById('auth-overlay'); ov.style.display='flex';
+                            document.getElementById('auth-err').textContent='Tài khoản đã bị vô hiệu hóa hoặc từ chối. Vui lòng liên hệ quản trị viên.';
+                            return;
+                        }
+                        if(status!=='approved'){
+                            await signOut(auth);
+                            const ov=document.getElementById('auth-overlay'); ov.style.display='flex';
+                            document.getElementById('auth-err').textContent='Tài khoản đang chờ quản trị viên phê duyệt.';
+                            return;
+                        }
+                        const p = data.permissions && typeof data.permissions==='object' ? data.permissions : DEFAULT_TAB_PERMS;
+                        window.dmsTabPermissions = Object.assign({}, DEFAULT_TAB_PERMS, p);
+                    } catch(e) { await signOut(auth); document.getElementById('auth-overlay').style.display='flex'; document.getElementById('auth-err').textContent='Không xác minh được quyền truy cập. Vui lòng thử lại.'; return; }
+                } else {
+                    const panel=document.getElementById('auth-admin-panel'); if(panel){panel.style.display='block';}
+                    window.loadAdminAccessRequests();
+                }
+                if (typeof window.applyTabPermissions === 'function') window.applyTabPermissions();
+                // Đồng bộ hồ sơ accessRequests (rules chỉ cho admin update; user chỉ create lúc đăng ký)
+                try {
+                  const uref = doc(accessDb, 'accessRequests', authUser.uid);
+                  const usnap = await getDoc(uref);
+                  const base = {
+                    uid: authUser.uid,
+                    email: String(authUser.email || '').trim(),
+                    name: (authUser.displayName || '').trim() || String(authUser.email || '').split('@')[0],
+                    lastLoginAt: Date.now()
+                  };
+                  if (isAdmin) {
+                    if (!usnap.exists()) {
+                      await setDoc(uref, Object.assign({}, base, {
+                        status: 'approved', disabled: false, createdAt: Date.now(),
+                        permissions: DEFAULT_TAB_PERMS, seededBy: 'admin-login'
+                      }), { merge: true });
+                    } else {
+                      await setDoc(uref, Object.assign({}, base, { status: 'approved', disabled: false }), { merge: true });
+                    }
+                  }
+                  // User thường: không ghi đè accessRequests (rules cấm update). Hồ sơ phải có từ bước đăng ký.
+                } catch (e) { console.warn('Không đồng bộ accessRequests:', e); }
                 const UID = authUser.uid; // mỗi tài khoản một vùng dữ liệu: users/{uid}/...
                 import(FB + "firebase-analytics.js").then(m => { try { m.getAnalytics(app); } catch (_) {} }).catch(() => {});
-                let db;
-                try { db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }); }
-                catch (e) { db = getFirestore(app); }
+                let db = accessDb || getFirestore(app);
 
                 // Ghi lên cloud: trả về true (đã xác nhận) | 'pending' (chờ mạng) | false (lỗi)
                 function cloudWrite(what, makePromise, onOk) {
@@ -3972,24 +4796,37 @@ document.getElementById('auth-form').onsubmit = function (e) { e.preventDefault(
                 }
                 autoCleanFirestoreOldOrders();
 
-                // Chuyển dữ liệu cũ (collection gốc dùng chung) sang vùng riêng của tài khoản đang đăng nhập
-                window.dmsMigrateLegacy = async function (onProgress) {
-                    const kinds = ['inventory', 'orders', 'customers', 'targets'];
-                    let copied = 0, skipped = 0;
-                    for (const kind of kinds) {
-                        const [oldSnap, newSnap] = await Promise.all([
-                            getDocs(collection(db, kind)),
-                            getDocs(collection(db, 'users', UID, kind))
-                        ]);
-                        const have = new Set(); newSnap.forEach(d => have.add(d.id));
-                        const todo = []; oldSnap.forEach(d => { if (have.has(d.id)) skipped++; else todo.push(d); });
-                        for (let i = 0; i < todo.length; i += 20) {
-                            await Promise.all(todo.slice(i, i + 20).map(d => setDoc(doc(db, 'users', UID, kind, d.id), d.data())));
-                            copied += Math.min(20, todo.length - i);
-                            if (onProgress) onProgress(kind, copied);
-                        }
+
+                // Khôi phục từ file sao lưu: chỉ thêm/cập nhật lên cloud (không xóa gì) và gỡ dấu xóa của các mục được khôi phục
+                window.dmsRestoreToCloud = async function (push, onProgress) {
+                    const strip = d => { const o = {}; Object.keys(d).forEach(k => { if (!SYNC_META.has(k)) o[k] = d[k]; }); return o; };
+                    const wait = ms => new Promise(r => setTimeout(r, ms));
+                    const customers = push.customers || [];
+                    // Khách hàng từng bị xóa có "dấu xóa" riêng: gỡ trước khi ghi lại, nếu không danh bạ sẽ ẩn họ đi
+                    if (customers.length) {
+                        const ids = customers.map(c => String(c.id));
+                        let markers = null;
+                        try {
+                            const snap = await Promise.race([getDocs(collection(db, 'users', UID, 'deletedCustomers')), wait(6000).then(() => { throw new Error('timeout'); })]);
+                            markers = new Set(); snap.forEach(m => markers.add(String(m.id)));
+                        } catch (e) { markers = null; }
+                        const toClear = markers ? ids.filter(id => markers.has(id)) : ids;
+                        if (toClear.length) await Promise.race([Promise.all(toClear.map(id => deleteDoc(doc(db, 'users', UID, 'deletedCustomers', id)).catch(() => {}))), wait(8000)]);
                     }
-                    return { copied, skipped };
+                    const jobs = [];
+                    ['inventory', 'orders', 'customers'].forEach(kind => (push[kind] || []).forEach(d => jobs.push(() => pushFields(kind, d.id, { ...strip(d), deleted: false }))));
+                    (push.targets || []).forEach(t => jobs.push(() => pushFields('targets', t.month, { month: t.month, khoan: t.khoan, dmsInput: t.dmsInput, targetLevel: t.targetLevel })));
+                    const stats = { ok: 0, pending: 0, failed: 0 };
+                    let done = 0, offline = false;
+                    for (let i = 0; i < jobs.length; i += 25) {
+                        const chunk = jobs.slice(i, i + 25);
+                        if (offline) { chunk.forEach(j => j()); stats.pending += chunk.length; done += chunk.length; continue; } // mất mạng: cứ xếp hàng ghi, tự đồng bộ khi có mạng
+                        const res = await Promise.all(chunk.map(j => j()));
+                        res.forEach(r => { if (r === true) stats.ok++; else if (r === 'pending') { stats.pending++; offline = true; } else stats.failed++; });
+                        done += chunk.length;
+                        if (onProgress) onProgress(done, jobs.length);
+                    }
+                    return stats;
                 };
 
                 const listenOpts = { includeMetadataChanges: true };
