@@ -1500,7 +1500,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                             <button class="btn btn-warning btn-sm icon-only-btn" id="btn-toggle-edit-mode" onclick="toggleHistoryEditMode()" title="Bật chế độ sửa / xóa" aria-label="Bật chế độ sửa / xóa">
                                 <i data-lucide="pencil"></i>
                             </button>
-                            <button class="btn btn-success btn-sm icon-only-btn" onclick="exportHistoryToImage()" title="Xuất ảnh bảng đơn hàng" aria-label="Xuất ảnh bảng đơn hàng"><i data-lucide="image-down"></i></button>
+                            <button class="btn btn-success btn-sm icon-only-btn" onclick="openExportRangeModal()" title="Xuất ảnh bảng đơn hàng" aria-label="Xuất ảnh bảng đơn hàng"><i data-lucide="image-down"></i></button>
                         </div>
                     </div>
                     <div id="history-display-container"></div>
@@ -1756,15 +1756,30 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     <label>Tên Sản Phẩm:</label>
                     <input type="text" id="edit-prod-name" class="form-control">
                 </div>
-                <div class="form-group"><label>Quy Cách (QC/T):</label><input type="number" id="edit-prod-qct" class="form-control"></div>
-                <div class="form-group"><label>Giá Net Lẻ:</label><input type="text" id="edit-prod-netle" class="form-control"></div>
-                <div class="form-group"><label>Giá Net Thùng:</label><input type="text" id="edit-prod-netthung" class="form-control"></div>
-                <div class="form-group"><label>Giá Bán Lẻ:</label><input type="text" id="edit-prod-banle" class="form-control"></div>
-                <div class="form-group"><label>Giá Bán Thùng:</label><input type="text" id="edit-prod-banthung" class="form-control"></div>
+                <div class="form-group"><label>Quy Cách (QC/T):</label><input type="number" id="edit-prod-qct" class="form-control" oninput="autoCasePrice('net'); autoCasePrice('ban')"></div>
+                <div class="form-group"><label>Giá Net Lẻ:</label><input type="text" id="edit-prod-netle" class="form-control" inputmode="decimal" oninput="autoCasePrice('net')"></div>
+                <div class="form-group"><label>Giá Net Thùng:</label><input type="text" id="edit-prod-netthung" class="form-control" inputmode="decimal" oninput="onCasePriceInput('net')"><small id="hint-netthung" style="color:var(--text-muted)"></small></div>
+                <div class="form-group"><label>Giá Bán Lẻ:</label><input type="text" id="edit-prod-banle" class="form-control" inputmode="decimal" oninput="autoCasePrice('ban')"></div>
+                <div class="form-group"><label>Giá Bán Thùng:</label><input type="text" id="edit-prod-banthung" class="form-control" inputmode="decimal" oninput="onCasePriceInput('ban')"><small id="hint-banthung" style="color:var(--text-muted)"></small></div>
             </div>
             <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px;">
                 <button class="btn btn-secondary" onclick="closeProductModal()">Hủy</button>
                 <button class="btn btn-primary" onclick="saveProductModal()">Lưu Thông Tin</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="export-range-modal">
+        <div class="modal-content" style="max-width: 420px;">
+            <div class="card-header" id="export-range-title">Xuất ảnh đơn hàng</div>
+            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+                <div class="form-group"><label for="export-from">Từ đơn số:</label><input type="number" id="export-from" class="form-control" min="1" step="1"></div>
+                <div class="form-group"><label for="export-to">Đến đơn số:</label><input type="number" id="export-to" class="form-control" min="1" step="1"></div>
+            </div>
+            <p style="color: var(--text-muted); margin-top: 10px;">Tổng tiền phải thu chỉ xuất kèm khi có đơn cuối cùng.</p>
+            <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px;">
+                <button class="btn btn-secondary" onclick="closeExportRangeModal()">Hủy</button>
+                <button class="btn btn-success" onclick="exportHistoryToImage()">Xuất ảnh</button>
             </div>
         </div>
     </div>
@@ -1775,9 +1790,10 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             <input type="hidden" id="edit-order-id">
             <div class="form-grid" style="grid-template-columns: 2fr 1fr 1fr; margin-bottom: 15px;">
                 <div class="form-group"><label>Tên Khách Hàng:</label><input type="text" id="edit-order-customer" class="form-control"></div>
-                <div class="form-group"><label>Ngày Lên Đơn:</label><input type="date" id="edit-order-date" class="form-control"></div>
+                <div class="form-group"><label>Ngày Lên Đơn:</label><input type="date" id="edit-order-date" class="form-control" onchange="updateEditOrderPosHint()"></div>
                 <div class="form-group"><label>Chiết Khấu:</label><input type="number" id="edit-order-discount" class="form-control" value="0" step="any"></div>
-                <div class="form-group" style="grid-column: span 3;"><label>Ghi Chú Đơn Hàng:</label><input type="text" id="edit-order-note" class="form-control"></div>
+                <div class="form-group"><label id="edit-order-pos-label" for="edit-order-pos">STT đơn trong ngày:</label><input type="number" id="edit-order-pos" class="form-control" min="1" step="1"></div>
+                <div class="form-group" style="grid-column: span 2;"><label>Ghi Chú Đơn Hàng:</label><input type="text" id="edit-order-note" class="form-control"></div>
             </div>
             <div class="form-grid" style="grid-template-columns:2fr .7fr .8fr 1fr 1.2fr;gap:8px;margin-bottom:12px;align-items:end">
                 <div class="form-group"><label>Thêm sản phẩm</label><select id="edit-add-product" class="form-control" onchange="if(this.value && warnOutOfStock(this.value)) this.value='';"></select></div>
@@ -2343,6 +2359,34 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
         }
 
+        // Giá thùng = quy cách * giá lẻ, trừ khi người dùng đã nhập giá riêng
+        const manualCasePrice = { net: false, ban: false };
+        function calcCasePrice(k) {
+            const v = parseVnNum(document.getElementById('edit-prod-qct').value) * parseVnNum(document.getElementById('edit-prod-' + k + 'le').value);
+            return Math.round(v * 100) / 100;
+        }
+        function showCaseHint(k) {
+            document.getElementById('hint-' + k + 'thung').textContent = manualCasePrice[k] ? 'Giá tùy chỉnh. Xóa trống ô để tự tính lại.' : 'Tự tính: quy cách × giá lẻ';
+        }
+        function autoCasePrice(k) {
+            if (!manualCasePrice[k]) {
+                const v = calcCasePrice(k);
+                document.getElementById('edit-prod-' + k + 'thung').value = v ? formatDisplayNum(v) : '';
+            }
+            showCaseHint(k);
+        }
+        function onCasePriceInput(k) {
+            manualCasePrice[k] = document.getElementById('edit-prod-' + k + 'thung').value.trim() !== '';
+            showCaseHint(k);
+        }
+        function initCasePrices() {
+            ['net', 'ban'].forEach(k => {
+                const cur = parseVnNum(document.getElementById('edit-prod-' + k + 'thung').value);
+                manualCasePrice[k] = cur !== 0 && Math.abs(cur - calcCasePrice(k)) > 0.005;
+                autoCasePrice(k);
+            });
+        }
+
         function openAddProductModal() {
             document.getElementById('modal-product-title').innerText = "Thêm Sản Phẩm Mới";
             document.getElementById('edit-prod-id').value = "";
@@ -2352,6 +2396,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             document.getElementById('edit-prod-netthung').value = "";
             document.getElementById('edit-prod-banle').value = "";
             document.getElementById('edit-prod-banthung').value = "";
+            initCasePrices();
             document.getElementById('product-modal').classList.add('active');
         }
 
@@ -2366,6 +2411,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             document.getElementById('edit-prod-netthung').value = formatDisplayNum(prod.netThung);
             document.getElementById('edit-prod-banle').value = formatDisplayNum(prod.banLe);
             document.getElementById('edit-prod-banthung').value = formatDisplayNum(prod.banThung);
+            initCasePrices();
             document.getElementById('product-modal').classList.add('active');
         }
 
@@ -2379,9 +2425,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!name) return alert("Nhập tên sản phẩm!");
             const qct = parseVnNum(document.getElementById('edit-prod-qct').value);
             const netLe = parseVnNum(document.getElementById('edit-prod-netle').value);
-            const netThung = parseVnNum(document.getElementById('edit-prod-netthung').value);
+            const netThung = parseVnNum(document.getElementById('edit-prod-netthung').value) || calcCasePrice('net');
             const banLe = parseVnNum(document.getElementById('edit-prod-banle').value);
-            const banThung = parseVnNum(document.getElementById('edit-prod-banthung').value);
+            const banThung = parseVnNum(document.getElementById('edit-prod-banthung').value) || calcCasePrice('ban');
             let savedItem = null;
             if (id) {
                 const prod = inventoryData.find(p => p.id == id);
@@ -2657,6 +2703,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             container.innerHTML = '';
             let filtered = ordersData;
             if (filterDate) filtered = ordersData.filter(o => o.date === filterDate);
+            filtered = [...filtered].sort(compareOrders);
             if (filtered.length === 0) {
                 container.innerHTML = `<div style="text-align: center; color: var(--text-muted); padding: 40px; border-radius: 12px; background: #f8fafc; border: 1px dashed #cbd5e1;">Không có đơn hàng nào trong ngày đã chọn.</div>`;
                 return;
@@ -2713,6 +2760,30 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
         }
 
+        // Thứ tự đơn: dùng seq nếu đã đổi STT, mặc định theo id (thời điểm tạo)
+        function orderKey(o) { return Number(o.seq ?? o.id) || 0; }
+        function compareOrders(a, b) { return String(a.date || '').localeCompare(String(b.date || '')) || orderKey(a) - orderKey(b); }
+        function ordersOfDate(date) { return ordersData.filter(o => o.date === date).sort(compareOrders); }
+        function updateEditOrderPosHint() {
+            const id = document.getElementById('edit-order-id').value;
+            const list = ordersOfDate(document.getElementById('edit-order-date').value);
+            const total = list.length + (list.some(o => String(o.id) === id) ? 0 : 1);
+            document.getElementById('edit-order-pos').max = total;
+            document.getElementById('edit-order-pos-label').textContent = `STT đơn trong ngày (1–${total}):`;
+        }
+        // Đưa đơn tới vị trí pos; hoán đổi khóa thứ tự giữa các đơn trong ngày. Trả về các đơn bị thay đổi.
+        function moveOrderTo(order, pos) {
+            const list = ordersOfDate(order.date);
+            const keys = list.map(orderKey);
+            list.splice(list.indexOf(order), 1);
+            list.splice(Math.min(Math.max(pos, 1), keys.length) - 1, 0, order);
+            return list.filter((o, i) => {
+                if (orderKey(o) === keys[i]) return false;
+                o.seq = keys[i];
+                return true;
+            });
+        }
+
         function openEditOrderModal(orderId) {
             const order = ordersData.find(o => o.id == orderId);
             if (!order) return;
@@ -2721,6 +2792,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             document.getElementById('edit-order-date').value = order.date;
             document.getElementById('edit-order-discount').value = order.discount || 0;
             document.getElementById('edit-order-note').value = order.orderNote || "";
+            const posInput = document.getElementById('edit-order-pos');
+            posInput.value = posInput.dataset.initial = ordersOfDate(order.date).indexOf(order) + 1;
+            updateEditOrderPosHint();
             editingOrderItems = JSON.parse(JSON.stringify(order.items));
             renderEditOrderTable();
             const addSel = document.getElementById('edit-add-product'); addSel.innerHTML = '<option value="">-- Chọn sản phẩm --</option>';
@@ -2844,6 +2918,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 order.totalRaw = totalRaw;
                 order.totalPay = totalRaw - discount;
                 order.totalDiff = totalDiff - discount;
+                const posInput = document.getElementById('edit-order-pos');
+                const newPos = parseInt(posInput.value, 10);
+                const moved = newPos && String(newPos) !== posInput.dataset.initial ? moveOrderTo(order, newPos) : [];
                 cleanOldOrders();
                 const persisted = safeSetItem('dms_orders', JSON.stringify(ordersData));
                 closeEditOrderModal();
@@ -2851,7 +2928,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 renderStats();
                 renderCurrentMonthDiff();
                 if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
-                if (window.saveOrderToCloud) window.saveOrderToCloud(order);
+                if (window.saveOrderToCloud) new Set([order, ...moved]).forEach(o => window.saveOrderToCloud(o));
                 if (persisted) alert("Đã cập nhật đơn hàng thành công!");
                 else alert("Đơn hàng đã sửa trong phiên này nhưng CHƯA lưu được vào bộ nhớ thiết bị. Vui lòng giải phóng bộ nhớ rồi lưu lại.");
             }
@@ -2906,13 +2983,38 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
         }
 
+        function historyOrderCards() {
+            return document.querySelectorAll('#history-display-container .history-card:not(.history-grand-total-card)');
+        }
+        function openExportRangeModal() {
+            const total = historyOrderCards().length;
+            if (!total) return alert('Không có dữ liệu đơn hàng để xuất!');
+            document.getElementById('export-range-title').textContent = `Xuất ảnh đơn hàng (tổng ${total} đơn)`;
+            ['export-from', 'export-to'].forEach(id => document.getElementById(id).max = total);
+            document.getElementById('export-from').value = 1;
+            document.getElementById('export-to').value = total;
+            document.getElementById('export-range-modal').classList.add('active');
+        }
+        function closeExportRangeModal() {
+            document.getElementById('export-range-modal').classList.remove('active');
+        }
+
         async function exportHistoryToImage() {
             const container = document.getElementById('history-display-container');
             const filterDate = document.getElementById('history-date-filter').value || 'ALL';
             if (!container || !container.querySelector('.history-card')) return alert('Không có dữ liệu đơn hàng để xuất!');
+            const total = historyOrderCards().length;
+            const from = Number(document.getElementById('export-from').value);
+            const to = Number(document.getElementById('export-to').value);
+            if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > total || from > to) {
+                return alert(`Khoảng đơn không hợp lệ. Hãy chọn từ 1 đến ${total}, số bắt đầu không lớn hơn số kết thúc.`);
+            }
+            closeExportRangeModal();
+            const cards = Array.from(historyOrderCards()).slice(from - 1, to);
+            if (to === total) cards.push(container.querySelector('.history-grand-total-card'));
             const exportArea = document.createElement('div');
             exportArea.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;gap:8px;background:#ffffff;padding:0;margin:0;width:max-content;box-sizing:border-box;';
-            container.querySelectorAll('.history-card').forEach(card => {
+            cards.forEach(card => {
                 const body = card.querySelector('.history-text-body');
                 if (body) {
                     const copy = body.cloneNode(true);
@@ -2931,7 +3033,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 }
             });
             if (!exportArea.children.length) return alert('Không có bảng đơn hàng để xuất!');
-            await downloadElementAsImage(exportArea, `Lich_Su_Don_Hang_${filterDate}.png`);
+            await downloadElementAsImage(exportArea, `Lich_Su_Don_Hang_${filterDate}${from === 1 && to === total ? '' : `_don_${from}-${to}`}.png`);
         }
 
         function onStatsFilterChange(type) {
