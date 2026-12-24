@@ -8,7 +8,7 @@
   try {
     var S = Storage.prototype, g = S.getItem, s = S.setItem, r = S.removeItem;
     var PER = {dms_orders:1,dms_inventory:1,dms_customers:1,dms_targets:1,dms_base:1,dms_ts:1,dms_conflicts:1,
-               dms_deleted_customer_ids:1,dms_pending_deletes:1,dms_customer_visit_status:1,dms_target_level_last:1,dms_last_backup:1};
+               dms_deleted_customer_ids:1,dms_pending_deletes:1,dms_customer_visit_status:1,dms_target_level_last:1,dms_last_backup:1,dms_user_sell_prices:1};
     function map(self, k){
       if (self !== window.localStorage || typeof k !== 'string') return k;
       if (!PER[k] && k.indexOf('dms_corrupt_') !== 0) return k;
@@ -2241,11 +2241,31 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             id = String(id);
             const bh = (syncB()[kind] || {})[id], tl = syncTs(kind, id), tc = c._ts || {};
             const out = { ...c }, push = {}, lost = []; let localChanged = false;
+            // Kho dùng chung: stockQty / outOfStock ưu tiên cloud (admin nhập tồn),
+            // chỉ giữ local khi máy này vừa đổi và cloud chưa đổi field đó.
+            const STOCK_KEYS = kind === 'inventory' ? new Set(['stockQty', 'outOfStock']) : null;
             new Set([...Object.keys(l), ...Object.keys(c)]).forEach(k => {
                 if (SYNC_META.has(k)) return;
                 const lch = !!bh && l[k] !== undefined && bh[k] !== syncH(l[k]);
                 const cch = !!bh && c[k] !== undefined && bh[k] !== syncH(c[k]);
                 if (lch) localChanged = true;
+                if (STOCK_KEYS && STOCK_KEYS.has(k)) {
+                    if (c[k] !== undefined && cch) {
+                        // Cloud vừa cập nhật tồn (admin nhập lại / máy khác bán) → lấy cloud
+                        out[k] = c[k];
+                        if (lch && syncH(l[k]) !== syncH(c[k])) {
+                            const tL = (tl[k] && tl[k].t) || 0, tC = Number(tc[k]) || Number(c.updatedAt) || 0;
+                            // Local chỉ thắng nếu mới hơn cloud rõ rệt (vừa trừ tồn khi bán trên máy này)
+                            if (tL > tC + 1500) { out[k] = l[k]; push[k] = l[k]; lost.push([k, c[k]]); }
+                            else lost.push([k, l[k]]);
+                        }
+                    } else if (lch && !cch) {
+                        out[k] = l[k]; push[k] = l[k];
+                    } else if (c[k] !== undefined) {
+                        out[k] = c[k];
+                    }
+                    return;
+                }
                 if (lch && !cch) { out[k] = l[k]; push[k] = l[k]; }
                 else if (lch && cch && syncH(l[k]) !== syncH(c[k])) {
                     const tL = (tl[k] && tl[k].t) || 0, tC = tc[k] || c.updatedAt || 0;
@@ -2308,6 +2328,21 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         let inventoryData = sanitizeInventory(safeParse('dms_inventory', []));
+        // Giá bán cá nhân theo từng tài khoản; tuyệt đối không ghi đè giá trong kho dùng chung.
+        let userSellPrices = safeParse('dms_user_sell_prices', {}) || {};
+        function getUserSellPrice(prod, unit) {
+            const own = userSellPrices[String(prod && prod.id)] || {};
+            const isCase = unit === 'Thùng' || unit === 'T';
+            const value = isCase ? own.banThung : own.banLe;
+            if (value !== undefined && value !== null && value !== '') return Number(value) || 0;
+            return Number(isCase ? prod.banThung : prod.banLe) || 0;
+        }
+        function saveUserSellPrice(prodId, banLe, banThung) {
+            const id = String(prodId);
+            userSellPrices[id] = { banLe: Number(banLe) || 0, banThung: Number(banThung) || 0, updatedAt: Date.now() };
+            safeSetItem('dms_user_sell_prices', JSON.stringify(userSellPrices));
+            if (window.saveUserSellPriceToCloud) window.saveUserSellPriceToCloud(id, userSellPrices[id]);
+        }
         let ordersData = sanitizeOrders(safeParse('dms_orders', []));
         let targetsData = safeParse('dms_targets', {});
         let tempItems = [];
@@ -2802,7 +2837,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!prod) return;
             if (warnOutOfStock(prod.id, qty, unit)) return;
 
-            let giaBanDefault = (unit === 'Thùng' || unit === 'T') ? prod.banThung : prod.banLe;
+            let giaBanDefault = getUserSellPrice(prod, unit);
             let giaBan = customPriceInput !== "" ? parseVnNum(customPriceInput) : giaBanDefault;
             let giaNet = (unit === 'Thùng' || unit === 'T') ? prod.netThung : prod.netLe;
             let tienHangGoc = giaBan * qty;
@@ -5334,18 +5369,22 @@ html[data-theme="dark"] #users-admin-list .badge-no{background:#7f1d1d;color:#fe
                             if (window.dmsIsAdmin || (typeof window.canEditTab === 'function' && window.canEditTab('inventory'))) {
                                 const push = u.push || syncDiff('inventory', u.id, u.doc);
                                 if (!window.dmsIsAdmin && push) {
-                                    // User chỉ đẩy giá bán
+                                    // User thường: chỉ đẩy giá bán. Tồn kho do bán hàng đi qua saveProductItemToCloud.
                                     const only = {};
                                     if ('banLe' in push) only.banLe = push.banLe;
                                     if ('banThung' in push) only.banThung = push.banThung;
                                     if (Object.keys(only).length) pushSharedInventoryFields(u.id, only);
-                                } else {
+                                } else if (push && Object.keys(push).length) {
                                     pushSharedInventoryFields(u.id, push);
                                 }
                             }
                         });
                         if (window.dmsIsAdmin) r.toDelete.forEach(id => softDeleteSharedInventory(id));
-                        const merged = sanitizeInventory(r.merged);
+                        // Luôn suy outOfStock từ stockQty sau merge (tránh user kẹt cờ hết hàng cũ)
+                        const merged = sanitizeInventory(r.merged).map(p => {
+                            normalizeProductStock(p);
+                            return p;
+                        });
                         const before = JSON.stringify(inventoryData);
                         inventoryData = merged; sortInventory();
                         if (JSON.stringify(inventoryData) !== before) {
@@ -5354,6 +5393,39 @@ html[data-theme="dark"] #users-admin-list .badge-no{background:#7f1d1d;color:#fe
                         }
                     } catch (e) { console.error("Lỗi đồng bộ kho:", e); }
                 }, (error) => console.warn("Firestore offline mode active"));
+
+                // Giá bán riêng đồng bộ theo UID trong users/{uid}/productPrices.
+                // Không ghi các trường này vào sharedInventory nên không ảnh hưởng tài khoản khác.
+                window.saveUserSellPriceToCloud = function(productId, price) {
+                    if (!productId || !price) return Promise.resolve(false);
+                    return setDoc(doc(db, 'users', UID, 'productPrices', String(productId)), {
+                        productId: String(productId),
+                        banLe: Number(price.banLe) || 0,
+                        banThung: Number(price.banThung) || 0,
+                        updatedAt: Date.now()
+                    }, { merge: true }).catch(e => {
+                        console.warn('Không đồng bộ được giá bán cá nhân:', e);
+                        return false;
+                    });
+                };
+                onSnapshot(collection(db, 'users', UID, 'productPrices'), listenOpts, snapshot => {
+                    try {
+                        if (snapshot.metadata.fromCache && snapshot.empty) return;
+                        const next = {};
+                        snapshot.forEach(d => {
+                            const v = d.data() || {};
+                            next[String(v.productId || d.id)] = {
+                                banLe: Number(v.banLe) || 0,
+                                banThung: Number(v.banThung) || 0,
+                                updatedAt: Number(v.updatedAt) || 0
+                            };
+                        });
+                        userSellPrices = next;
+                        safeSetItem('dms_user_sell_prices', JSON.stringify(userSellPrices));
+                        renderInventory();
+                        updateProductSelect();
+                    } catch (e) { console.warn('Lỗi tải giá bán cá nhân:', e); }
+                }, error => console.warn('Không tải được giá bán cá nhân:', error));
 
                 onSnapshot(collection(db, 'users', UID, "orders"), listenOpts, (snapshot) => {
                     try {
@@ -5386,14 +5458,24 @@ html[data-theme="dark"] #users-admin-list .badge-no{background:#7f1d1d;color:#fe
                     }));
                 };
                 window.saveProductItemToCloud = function(item) {
-                    const diff = syncDiff('inventory', item.id, item);
+                    if (!item || item.id == null) return Promise.resolve(false);
+                    normalizeProductStock(item);
+                    let diff = syncDiff('inventory', item.id, item);
+                    // Luôn gửi kèm tồn + cờ hết hàng khi có stockQty (tránh máy khác kẹt outOfStock cũ)
+                    diff = Object.assign({}, diff, {
+                        stockQty: item.stockQty,
+                        outOfStock: !!item.outOfStock
+                    });
                     if (!window.dmsIsAdmin) {
                         const only = {};
-                        if ('banLe' in diff) only.banLe = diff.banLe;
-                        if ('banThung' in diff) only.banThung = diff.banThung;
-                        // Cho phép user đẩy cả stockQty khi trừ tồn lúc bán (mọi tài khoản đã đăng nhập)
-                        if ('stockQty' in diff) only.stockQty = diff.stockQty;
-                        if ('outOfStock' in diff) only.outOfStock = diff.outOfStock;
+                        if ('banLe' in diff && diff.banLe !== undefined) only.banLe = item.banLe;
+                        if ('banThung' in diff && diff.banThung !== undefined) only.banThung = item.banThung;
+                        // User: chỉ đẩy tồn khi vừa bán/hoàn (diff có stockQty so với base)
+                        const baseH = ((syncB()['inventory'] || {})[String(item.id)] || {});
+                        if (baseH.stockQty !== syncH(item.stockQty)) {
+                            only.stockQty = item.stockQty;
+                            only.outOfStock = !!item.outOfStock;
+                        }
                         return Object.keys(only).length ? pushSharedInventoryFields(item.id, only) : Promise.resolve(true);
                     }
                     return pushSharedInventoryFields(item.id, diff);
