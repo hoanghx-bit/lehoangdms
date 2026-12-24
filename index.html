@@ -111,6 +111,53 @@
         .history-text-body { font-family: Arial, 'Segoe UI', sans-serif; font-size: 14px; line-height: 1.3; color: #1e293b; }
         .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.6); backdrop-filter: blur(4px); z-index: 1000; align-items: center; justify-content: center; }
         .modal.active { display: flex; }
+
+        /* Form sản phẩm: 2 cột cân đối, không chồng ô */
+        #product-modal .modal-content { max-width: 520px; }
+        #product-modal .prod-form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px 14px;
+            align-items: start;
+        }
+        #product-modal .prod-span-2 { grid-column: 1 / -1; }
+        #product-modal .prod-form-grid .form-group {
+            min-width: 0;
+            margin: 0;
+        }
+        #product-modal .prod-form-grid .form-control {
+            width: 100%;
+            box-sizing: border-box;
+            min-width: 0;
+        }
+        #product-modal .prod-field-hint {
+            display: block;
+            margin: 2px 0 0;
+            font-size: 11px;
+            line-height: 1.35;
+            color: var(--text-muted);
+            font-weight: 400;
+        }
+        #product-modal .prod-label-spacer {
+            visibility: hidden;
+            height: 1.2em;
+        }
+        #product-modal .prod-hint-cell .prod-field-hint {
+            margin-top: 0;
+            padding-top: 2px;
+        }
+        #product-modal .prod-modal-actions {
+            margin-top: 18px;
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        @media (max-width: 480px) {
+            #product-modal .prod-form-grid { grid-template-columns: 1fr; gap: 10px; }
+            #product-modal .prod-hint-cell { display: none; }
+        }
+
         .modal-content { background: #fff; border-radius: 16px; width: 100%; max-width: 600px; padding: 25px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1); max-height: 90vh; overflow-y: auto; }
         .summary-box { background: #f8fafc; padding: 18px; border-radius: 12px; border: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; margin-top: 20px; flex-wrap: wrap; gap: 15px; }
         .summary-metrics { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
@@ -172,7 +219,8 @@
         .stats-edit-mode .stats-edit-btn { display: flex; }
         .stats-edit-mode .stats-name-text { border-bottom: 1px dashed var(--warning); cursor: text; }
         .inventory-action-col { display: none; }
-        .inventory-edit-mode .inventory-action-col { display: table-cell; }
+        .inventory-edit-mode .inventory-action-col,
+        .inventory-sell-mode .inventory-action-col { display: table-cell; }
         .dashboard-charts { margin-top: 15px; }
         .tech-gauge-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; align-items:center; }
         .tech-gauge { display:flex; align-items:center; justify-content:center; gap:18px; min-height:190px; padding:18px; border:1px solid rgba(124,58,237,.22); border-radius:16px; background:radial-gradient(circle at 50% 45%,rgba(99,102,241,.12),transparent 62%),linear-gradient(145deg,#10172d,#171b38); color:#e2e8f0; overflow:hidden; }
@@ -1197,7 +1245,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
 
 /* ===== Chỉnh checkbox hết hàng trong cột hành động ===== */
 .oos-toggle{display:inline-flex;align-items:center;gap:5px;margin-right:8px;font-size:12px;font-weight:600;color:var(--text-main);cursor:pointer;white-space:nowrap}
-.inventory-action-col{white-space:nowrap}
+.inventory-action-col{white-space:nowrap}.inventory-edit-mode .inventory-action-col,.inventory-sell-mode .inventory-action-col{display:table-cell}
 
 /* ===== Thẻ Mục tiêu và Tiến độ (Dashboard) đồng bộ với các thẻ khác ===== */
 #tab-dashboard .dash-hero{background:var(--card-bg)!important;border:1px solid var(--border-color)!important;box-shadow:var(--app-shadow)!important;color:var(--text-main)!important}
@@ -1480,7 +1528,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         <table id="inventory-table">
                             <thead>
                                 <tr>
-                                    <th>#</th><th>Tên Sản Phẩm</th><th>QC/T</th><th>Giá Net Lẻ</th>
+                                    <th>#</th><th>Tên Sản Phẩm</th><th>QC/T</th><th>Tồn kho</th><th>Giá Net Lẻ</th>
                                     <th>Giá Net Thùng</th><th>Giá Bán Lẻ</th><th>Giá Bán Thùng</th>
                                     <th class="inventory-action-col">Hành Động</th>
                                 </tr>
@@ -1747,29 +1795,64 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         </div>
     </div>
 
-    <div class="modal" id="product-modal">
-        <div class="modal-content">
+        <div class="modal" id="product-modal">
+        <div class="modal-content" style="max-width: 520px;">
             <div class="card-header" id="modal-product-title">Chỉnh Sửa Sản Phẩm</div>
             <input type="hidden" id="edit-prod-id">
-            <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
-                <div class="form-group" style="grid-column: span 2;">
-                    <label>Tên Sản Phẩm:</label>
-                    <input type="text" id="edit-prod-name" class="form-control">
+            <div class="form-grid prod-form-grid">
+                <div class="form-group prod-span-2">
+                    <label for="edit-prod-name">Tên sản phẩm</label>
+                    <input type="text" id="edit-prod-name" class="form-control" data-admin-only="1" autocomplete="off">
                 </div>
-                <div class="form-group"><label>Quy Cách (QC/T):</label><input type="number" id="edit-prod-qct" class="form-control" oninput="autoCasePrice('net'); autoCasePrice('ban')"></div>
-                <div class="form-group"><label>Giá Net Lẻ:</label><input type="text" id="edit-prod-netle" class="form-control" inputmode="decimal" oninput="autoCasePrice('net')"></div>
-                <div class="form-group"><label>Giá Net Thùng:</label><input type="text" id="edit-prod-netthung" class="form-control" inputmode="decimal" oninput="onCasePriceInput('net')"><small id="hint-netthung" style="color:var(--text-muted)"></small></div>
-                <div class="form-group"><label>Giá Bán Lẻ:</label><input type="text" id="edit-prod-banle" class="form-control" inputmode="decimal" oninput="autoCasePrice('ban')"></div>
-                <div class="form-group"><label>Giá Bán Thùng:</label><input type="text" id="edit-prod-banthung" class="form-control" inputmode="decimal" oninput="onCasePriceInput('ban')"><small id="hint-banthung" style="color:var(--text-muted)"></small></div>
+
+                <div class="form-group">
+                    <label for="edit-prod-qct">Quy cách (QC/T)</label>
+                    <input type="number" id="edit-prod-qct" class="form-control" data-admin-only="1" min="0" step="any" inputmode="decimal" oninput="autoCasePrice('net'); autoCasePrice('ban'); onQctChangeResplitStock()">
+                </div>
+                <div class="form-group prod-hint-cell">
+                    <label class="prod-label-spacer">&nbsp;</label>
+                    <p class="prod-field-hint">Số lẻ trong 1 thùng. Dùng để quy đổi tồn và giá thùng.</p>
+                </div>
+
+                <div class="form-group">
+                    <label for="edit-prod-stock-thung">Tồn — Thùng</label>
+                    <input type="number" id="edit-prod-stock-thung" class="form-control" data-admin-only="1" min="0" step="0.5" inputmode="decimal" placeholder="0">
+                    <span class="prod-field-hint">Bước 0,5 (0 · 0,5 · 1 · 1,5…)</span>
+                </div>
+                <div class="form-group">
+                    <label for="edit-prod-stock-le">Tồn — Lẻ</label>
+                    <input type="number" id="edit-prod-stock-le" class="form-control" data-admin-only="1" min="0" step="any" inputmode="decimal" placeholder="0">
+                    <span class="prod-field-hint">Gói / chai / hộp lẻ</span>
+                </div>
+
+                <div class="form-group">
+                    <label for="edit-prod-netle">Giá net lẻ</label>
+                    <input type="text" id="edit-prod-netle" class="form-control" data-admin-only="1" inputmode="decimal" oninput="autoCasePrice('net')">
+                </div>
+                <div class="form-group">
+                    <label for="edit-prod-netthung">Giá net thùng</label>
+                    <input type="text" id="edit-prod-netthung" class="form-control" data-admin-only="1" inputmode="decimal" oninput="onCasePriceInput('net')">
+                    <span id="hint-netthung" class="prod-field-hint"></span>
+                </div>
+
+                <div class="form-group">
+                    <label for="edit-prod-banle">Giá bán lẻ</label>
+                    <input type="text" id="edit-prod-banle" class="form-control" data-sell-price="1" inputmode="decimal" oninput="autoCasePrice('ban')">
+                </div>
+                <div class="form-group">
+                    <label for="edit-prod-banthung">Giá bán thùng</label>
+                    <input type="text" id="edit-prod-banthung" class="form-control" data-sell-price="1" inputmode="decimal" oninput="onCasePriceInput('ban')">
+                    <span id="hint-banthung" class="prod-field-hint"></span>
+                </div>
             </div>
-            <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px;">
-                <button class="btn btn-secondary" onclick="closeProductModal()">Hủy</button>
-                <button class="btn btn-primary" onclick="saveProductModal()">Lưu Thông Tin</button>
+            <div class="prod-modal-actions">
+                <button type="button" class="btn btn-secondary" onclick="closeProductModal()">Hủy</button>
+                <button type="button" class="btn btn-primary" onclick="saveProductModal()">Lưu thông tin</button>
             </div>
         </div>
     </div>
 
-    <div class="modal" id="export-range-modal">
+<div class="modal" id="export-range-modal">
         <div class="modal-content" style="max-width: 420px;">
             <div class="card-header" id="export-range-title">Xuất ảnh đơn hàng</div>
             <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
@@ -1917,7 +2000,166 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             });
         }
         function sanitizeInventory(arr) {
-            return (Array.isArray(arr) ? arr : []).filter(p => p && typeof p === 'object' && p.id !== undefined && p.id !== null);
+            return (Array.isArray(arr) ? arr : []).filter(p => p && typeof p === 'object' && p.id !== undefined && p.id !== null).map(p => {
+                let s = Number(p.stockQty);
+                if (!Number.isFinite(s) || s < 0) s = 0;
+                p.stockQty = Math.round(s * 100) / 100;
+                p.outOfStock = p.stockQty <= 0;
+                return p;
+            });
+        }
+        /** Số đơn vị lẻ tương ứng qty + đơn vị (Thùng = qty × QC/T) */
+        function stockUnitsOf(prod, qty, unit) {
+            const q = Number(qty) || 0;
+            const qct = Number(prod && prod.qct) || 0;
+            if (unit === 'Thùng' || unit === 'T') return Math.round(q * (qct > 0 ? qct : 1) * 100) / 100;
+            return Math.round(q * 100) / 100;
+        }
+        function normalizeProductStock(prod) {
+            if (!prod) return prod;
+            let s = Number(prod.stockQty);
+            if (!Number.isFinite(s) || s < 0) s = 0;
+            prod.stockQty = Math.round(s * 100) / 100;
+            prod.outOfStock = prod.stockQty <= 0;
+            return prod;
+        }
+        /** Tách tồn (đơn vị lẻ) → thùng (bước 0,5) + gói lẻ */
+        function splitStockToThungLe(stockQty, qct) {
+            let s = Number(stockQty) || 0;
+            if (!Number.isFinite(s) || s < 0) s = 0;
+            s = Math.round(s * 100) / 100;
+            const q = Number(qct) || 0;
+            if (!(q > 0)) return { thung: 0, le: s };
+            // Số nửa thùng tối đa chứa trong s
+            const halfUnits = Math.floor((s + 1e-9) / (q / 2));
+            let thung = Math.round(halfUnits * 0.5 * 100) / 100; // 0, 0.5, 1, 1.5…
+            let le = Math.round((s - thung * q) * 100) / 100;
+            if (le < 0) le = 0;
+            // le không vượt quá 1 thùng (trừ khi qct lẻ); giữ le < q để gọn
+            if (le >= q) {
+                const extra = Math.floor(le / q);
+                thung = Math.round((thung + extra) * 100) / 100;
+                le = Math.round((le - extra * q) * 100) / 100;
+            }
+            return { thung, le };
+        }
+        /** Gộp thùng + lẻ → stockQty (đơn vị lẻ). Thùng làm tròn về bước 0,5 */
+        function combineThungLeToStock(thung, le, qct) {
+            let t = Number(thung) || 0;
+            let l = Number(le) || 0;
+            if (!Number.isFinite(t) || t < 0) t = 0;
+            if (!Number.isFinite(l) || l < 0) l = 0;
+            // Làm tròn thùng về bội số 0.5 gần nhất (xuống nếu lệch quá nhỏ)
+            t = Math.round(t * 2) / 2;
+            const q = Number(qct) || 0;
+            const total = (q > 0 ? t * q : 0) + l;
+            return Math.round(Math.max(0, total) * 100) / 100;
+        }
+        function formatStockDisplay(prod) {
+            const s = Number(prod && prod.stockQty) || 0;
+            const qct = Number(prod && prod.qct) || 0;
+            if (!(qct > 0)) return formatDisplayNum(s) + ' lẻ';
+            const { thung, le } = splitStockToThungLe(s, qct);
+            // Luôn dạng xT + y lẻ (thùng có thể 0 hoặc 0,5)
+            return formatDisplayNum(thung) + 'T + ' + formatDisplayNum(le) + ' lẻ';
+        }
+        function fillStockInputsFromProduct(prod) {
+            const thEl = document.getElementById('edit-prod-stock-thung');
+            const leEl = document.getElementById('edit-prod-stock-le');
+            if (!thEl || !leEl) return;
+            const qct = prod ? (Number(prod.qct) || parseVnNum(document.getElementById('edit-prod-qct') && document.getElementById('edit-prod-qct').value)) : parseVnNum(document.getElementById('edit-prod-qct') && document.getElementById('edit-prod-qct').value);
+            const parts = splitStockToThungLe(prod ? prod.stockQty : 0, qct);
+            thEl.value = parts.thung ? formatDisplayNum(parts.thung) : '0';
+            leEl.value = parts.le ? formatDisplayNum(parts.le) : '0';
+        }
+        function readStockQtyFromInputs(qct) {
+            const thEl = document.getElementById('edit-prod-stock-thung');
+            const leEl = document.getElementById('edit-prod-stock-le');
+            const th = thEl ? parseVnNum(thEl.value) : 0;
+            const le = leEl ? parseVnNum(leEl.value) : 0;
+            return combineThungLeToStock(th, le, qct);
+        }
+        function onQctChangeResplitStock() {
+            // Giữ nguyên tổng đơn vị lẻ, tách lại theo QC/T mới
+            const qct = parseVnNum(document.getElementById('edit-prod-qct').value);
+            const thEl = document.getElementById('edit-prod-stock-thung');
+            const leEl = document.getElementById('edit-prod-stock-le');
+            if (!thEl || !leEl) return;
+            // Dùng QC cũ ước lượng: lấy stock từ ô hiện tại với QC mới sau khi đã gộp theo QC mới sẽ lệch;
+            // Cách ổn: gộp với QC mới (thung*qct + le) rồi tách lại — nếu user vừa đổi QC, thùng/lẻ nhập vẫn giữ ý nghĩa mới.
+            const total = combineThungLeToStock(parseVnNum(thEl.value), parseVnNum(leEl.value), qct);
+            const parts = splitStockToThungLe(total, qct);
+            thEl.value = formatDisplayNum(parts.thung);
+            leEl.value = formatDisplayNum(parts.le);
+        }
+        /** Cộng/trừ tồn (delta theo đơn vị lẻ). Trả về product hoặc null. */
+        function applyStockDelta(prodId, deltaLoose, opts) {
+            const prod = inventoryData.find(p => String(p.id) === String(prodId));
+            if (!prod) return null;
+            const before = Number(prod.stockQty) || 0;
+            prod.stockQty = before + (Number(deltaLoose) || 0);
+            normalizeProductStock(prod);
+            if (!(opts && opts.skipSave)) {
+                safeSetItem('dms_inventory', JSON.stringify(inventoryData));
+                if (window.saveProductItemToCloud) window.saveProductItemToCloud(prod);
+            }
+            return prod;
+        }
+        /** sign = -1 khi bán, +1 khi hoàn tồn (xóa/sửa đơn) */
+        function applyOrderStockChange(items, sign, opts) {
+            if (!Array.isArray(items)) return;
+            const touched = new Map();
+            items.forEach(it => {
+                if (!it) return;
+                const prod = inventoryData.find(p => (it.prodId != null && String(p.id) === String(it.prodId)) || p.name === it.productName);
+                if (!prod) return;
+                const units = stockUnitsOf(prod, it.qty, it.unit);
+                const id = String(prod.id);
+                touched.set(id, (touched.get(id) || 0) + sign * units);
+            });
+            touched.forEach((delta, id) => applyStockDelta(id, delta, opts));
+            if (!(opts && opts.skipRender)) {
+                renderInventory();
+                updateProductSelect();
+            }
+        }
+        function availableStockLoose(prodId) {
+            const prod = inventoryData.find(p => String(p.id) === String(prodId));
+            return Number(prod && prod.stockQty) || 0;
+        }
+        /** Tồn còn lại sau các dòng tạm (cùng sản phẩm) */
+        function remainingStockAfterTemps(prodId, extraItems) {
+            let have = availableStockLoose(prodId);
+            const list = Array.isArray(extraItems) ? extraItems : (typeof tempItems !== 'undefined' ? tempItems : []);
+            list.forEach(it => {
+                if (!it) return;
+                if (String(it.prodId) !== String(prodId) && !(it.prodId == null && it.productName)) return;
+                const prod = inventoryData.find(p => String(p.id) === String(prodId));
+                if (!prod) return;
+                if (String(it.prodId) === String(prodId) || it.productName === prod.name) {
+                    have -= stockUnitsOf(prod, it.qty, it.unit);
+                }
+            });
+            return Math.round(have * 100) / 100;
+        }
+        function canManageInventoryStock() { return !!window.dmsIsAdmin; }
+        function canEditSellPrice() { return !!window.dmsIsAdmin || (typeof window.canEditTab === 'function' && window.canEditTab('inventory')); }
+        function canEditInventoryMeta() { return !!window.dmsIsAdmin; }
+        function applyProductModalFieldLocks() {
+            const admin = canEditInventoryMeta();
+            const sell = canEditSellPrice();
+            const modal = document.getElementById('product-modal');
+            if (!modal) return;
+            modal.querySelectorAll('[data-admin-only="1"]').forEach(el => {
+                el.disabled = !admin;
+                el.readOnly = !admin;
+            });
+            modal.querySelectorAll('[data-sell-price="1"]').forEach(el => {
+                el.disabled = !sell;
+                el.readOnly = !sell;
+            });
+            const saveBtn = modal.querySelector('button.btn-primary');
+            if (saveBtn) saveBtn.disabled = !sell && !admin;
         }
         function getPendingDeletes(kind) {
             const all = safeParse('dms_pending_deletes', {});
@@ -2224,23 +2466,28 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 }
                 const hasValidRows = rows.slice(2).some(r => r && r[1]);
                 if (!hasValidRows) { e.target.value = ''; return alert('File Excel không có dòng sản phẩm hợp lệ. Dữ liệu kho hiện tại được giữ nguyên.'); }
+                if (!canManageInventoryStock()) { e.target.value = ''; return alert('Chỉ quản trị viên mới được nhập kho từ Excel.'); }
                 const previousIds = inventoryData.map(p => p.id);
-                const hasOosCol = !!(rows[1] && /hết/i.test(String(rows[1][8] || '')));
-                const isMarked = v => { const t = String(v == null ? '' : v).trim().toLowerCase(); return t !== '' && !['0','không','khong','no','false'].includes(t); };
-                const oosNames = new Set(inventoryData.filter(p => p.outOfStock).map(p => String(p.name).trim().toLowerCase()));
+                const hdr = rows[1] || [];
+                const hasStockCol = !!(hdr[3] && /tồn|ton|stock/i.test(String(hdr[3])));
+                // Cột D = Tồn kho (lẻ); nếu file cũ không có thì mặc định 0
                 inventoryData = [];
                 for (let i = 2; i < rows.length; i++) {
                     const row = rows[i];
                     if (row && row[1]) {
                         let name = row[1].toString().trim();
                         let qct = parseVnNum(row[2]);
+                        let stockQty = hasStockCol ? parseVnNum(row[3]) : parseVnNum(row[3]);
+                        if (!Number.isFinite(stockQty) || stockQty < 0) stockQty = 0;
                         let netLe = parseVnNum(row[4]);
                         let netThung = parseVnNum(row[5]);
                         let banLe = parseVnNum(row[6]);
                         let banThung = parseVnNum(row[7]);
                         if (!netThung && netLe && qct) netThung = netLe * qct;
                         if (!banThung && banLe && qct) banThung = banLe * qct;
-                        inventoryData.push({ id: newId(), name, qct, netLe, netThung, banLe, banThung, outOfStock: hasOosCol ? isMarked(row[8]) : oosNames.has(name.toLowerCase()) });
+                        const item = { id: newId(), name, qct, stockQty, netLe, netThung, banLe, banThung, outOfStock: false };
+                        normalizeProductStock(item);
+                        inventoryData.push(item);
                     }
                 }
                 sortInventory();
@@ -2258,84 +2505,140 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (typeof XLSX === 'undefined') return alert('Không tải được công cụ xuất Excel. Vui lòng kiểm tra kết nối mạng và thử lại.');
             if (!inventoryData.length) return alert('Kho đang trống, không có dữ liệu để xuất.');
             sortInventory();
-            // Cùng bố cục với file nhập kho: dữ liệu từ dòng 3, cột B=Tên, C=QC/T, E..H=giá; thêm cột I=Hết hàng
+            // Cột D = Tồn kho (đơn vị lẻ). Hết hàng tự suy từ tồn <= 0
             const rows = [
-                ['DỮ LIỆU KHO HÀNG - DMS LÊ HOÀNG'],
-                ['STT', 'Tên Sản Phẩm', 'QC/T', '', 'Giá Net Lẻ', 'Giá Net Thùng', 'Giá Bán Lẻ', 'Giá Bán Thùng', 'Hết hàng']
+                ['DỮ LIỆU KHO HÀNG - DMS LÊ HOÀNG (kho dùng chung)'],
+                ['STT', 'Tên Sản Phẩm', 'QC/T', 'Tồn kho (lẻ)', 'Giá Net Lẻ', 'Giá Net Thùng', 'Giá Bán Lẻ', 'Giá Bán Thùng']
             ];
-            inventoryData.forEach((p, i) => rows.push([i + 1, p.name, p.qct, '', p.netLe, p.netThung, p.banLe, p.banThung, p.outOfStock ? 'x' : '']));
+            inventoryData.forEach((p, i) => {
+                normalizeProductStock(p);
+                rows.push([i + 1, p.name, p.qct, p.stockQty, p.netLe, p.netThung, p.banLe, p.banThung]);
+            });
             const ws = XLSX.utils.aoa_to_sheet(rows);
-            ws['!cols'] = [{wch:5},{wch:38},{wch:8},{wch:3},{wch:12},{wch:14},{wch:12},{wch:14},{wch:10}];
+            ws['!cols'] = [{wch:5},{wch:38},{wch:8},{wch:14},{wch:12},{wch:14},{wch:12},{wch:14}];
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, 'Kho');
             XLSX.writeFile(wb, 'Kho_Hang_' + new Date().toISOString().slice(0, 10) + '.xlsx');
         }
 
         function toggleInventoryEditMode() {
+            if (!canManageInventoryStock()) return alert('Chỉ quản trị viên mới mở khóa sửa kho chung.');
             isInventoryEditMode = !isInventoryEditMode;
             const btn = document.getElementById('btn-toggle-inventory-edit');
             const table = document.getElementById('inventory-table');
+            if (!table) return;
             if (isInventoryEditMode) {
-                btn.innerHTML = `<i data-lucide="unlock"></i>`;
-                btn.title = "Khóa sửa"; btn.setAttribute("aria-label", "Khóa sửa");
-                btn.classList.replace('btn-warning', 'btn-secondary');
+                if (btn) {
+                    btn.innerHTML = '<i data-lucide="unlock"></i>';
+                    btn.title = 'Khóa sửa';
+                    btn.setAttribute('aria-label', 'Khóa sửa');
+                    btn.classList.remove('btn-warning');
+                    btn.classList.add('btn-secondary');
+                }
                 table.classList.add('inventory-edit-mode');
             } else {
-                btn.innerHTML = `<i data-lucide="lock"></i>`;
-                btn.title = "Mở khóa sửa"; btn.setAttribute("aria-label", "Mở khóa sửa");
-                btn.classList.replace('btn-secondary', 'btn-warning');
+                if (btn) {
+                    btn.innerHTML = '<i data-lucide="lock"></i>';
+                    btn.title = 'Mở khóa sửa';
+                    btn.setAttribute('aria-label', 'Mở khóa sửa');
+                    btn.classList.remove('btn-secondary');
+                    btn.classList.add('btn-warning');
+                }
                 table.classList.remove('inventory-edit-mode');
             }
             safeCreateIcons();
         }
 
         function renderInventory() {
-            sortInventory(); 
+            sortInventory();
+            inventoryData.forEach(normalizeProductStock);
             const tbody = document.getElementById('inventory-table-body');
             tbody.innerHTML = '';
+            const isAdmin = canManageInventoryStock();
+            const canSell = canEditSellPrice();
+            // Ẩn/hiện nút admin trên header
+            const btnToggle = document.getElementById('btn-toggle-inventory-edit');
+            const btnAdd = document.querySelector('#tab-inventory .card-header button[onclick*="openAddProductModal"]');
+            const btnImport = document.querySelector('#tab-inventory label.btn-success');
+            if (btnToggle) btnToggle.style.display = isAdmin ? '' : 'none';
+            if (btnAdd) btnAdd.style.display = isAdmin ? '' : 'none';
+            if (btnImport) btnImport.style.display = isAdmin ? '' : 'none';
+            const invTable = document.getElementById('inventory-table');
+            if (invTable) {
+                if (isAdmin) {
+                    // Giữ trạng thái khóa/mở; đồng bộ class sau mỗi lần render
+                    invTable.classList.toggle('inventory-edit-mode', !!isInventoryEditMode);
+                    invTable.classList.remove('inventory-sell-mode');
+                    if (btnToggle) {
+                        if (isInventoryEditMode) {
+                            btnToggle.innerHTML = '<i data-lucide="unlock"></i>';
+                            btnToggle.title = 'Khóa sửa';
+                            btnToggle.setAttribute('aria-label', 'Khóa sửa');
+                            btnToggle.classList.remove('btn-warning');
+                            btnToggle.classList.add('btn-secondary');
+                        } else {
+                            btnToggle.innerHTML = '<i data-lucide="lock"></i>';
+                            btnToggle.title = 'Mở khóa sửa';
+                            btnToggle.setAttribute('aria-label', 'Mở khóa sửa');
+                            btnToggle.classList.remove('btn-secondary');
+                            btnToggle.classList.add('btn-warning');
+                        }
+                    }
+                } else {
+                    isInventoryEditMode = false;
+                    invTable.classList.remove('inventory-edit-mode');
+                    // User được sửa giá bán: hiện cột hành động (chỉ nút sửa giá), không cần mở khóa admin
+                    invTable.classList.toggle('inventory-sell-mode', !!canSell);
+                }
+            }
             if (inventoryData.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color: var(--text-muted); padding: 30px;">Kho trống. Vui lòng upload file Excel hoặc thêm mới.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color: var(--text-muted); padding: 30px;">Kho trống${isAdmin ? '. Vui lòng upload file Excel hoặc thêm mới.' : ' (kho dùng chung toàn hệ thống).'}.</td></tr>`;
                 return;
             }
             inventoryData.forEach((item, index) => {
+                normalizeProductStock(item);
+                let actions = '';
+                if (canSell || isAdmin) {
+                    actions += `<button class="btn btn-warning btn-sm icon-only-btn" onclick="openEditProductModal(${escJsArg(item.id)})" title="${isAdmin ? 'Sửa sản phẩm' : 'Sửa giá bán'}" aria-label="Sửa"><i data-lucide="pencil"></i></button>`;
+                }
+                if (isAdmin) {
+                    actions += `<button class="btn btn-danger btn-sm icon-only-btn" onclick="deleteProduct(${escJsArg(item.id)})" title="Xóa sản phẩm" aria-label="Xóa sản phẩm"><i data-lucide="trash-2"></i></button>`;
+                }
                 tbody.innerHTML += `
                     <tr class="${item.outOfStock ? 'row-out-of-stock' : ''}">
                         <td>${index + 1}</td>
                         <td><strong>${escHtml(item.name)}</strong>${item.outOfStock ? ' <span class="oos-badge">Hết hàng</span>' : ''}</td>
                         <td>${formatDisplayNum(item.qct)}</td>
+                        <td title="${formatDisplayNum(item.stockQty)} đơn vị lẻ">${escHtml(formatStockDisplay(item))}</td>
                         <td>${formatDisplayNum(item.netLe)}</td>
                         <td>${formatDisplayNum(item.netThung)}</td>
                         <td>${formatDisplayNum(item.banLe)}</td>
                         <td>${formatDisplayNum(item.banThung)}</td>
-                        <td class="inventory-action-col">
-                            <label class="oos-toggle" title="Tích nếu sản phẩm đã hết tồn kho"><input type="checkbox" class="oos-checkbox" ${item.outOfStock ? 'checked' : ''} onchange="toggleOutOfStock(${escJsArg(item.id)}, this.checked)" aria-label="Hết tồn kho: ${String(item.name).replace(/"/g,'&quot;')}"> Hết hàng</label>
-                            <button class="btn btn-warning btn-sm icon-only-btn" onclick="openEditProductModal(${escJsArg(item.id)})" title="Sửa sản phẩm" aria-label="Sửa sản phẩm"><i data-lucide="pencil"></i></button>
-                            <button class="btn btn-danger btn-sm icon-only-btn" onclick="deleteProduct(${escJsArg(item.id)})" title="Xóa sản phẩm" aria-label="Xóa sản phẩm"><i data-lucide="trash-2"></i></button>
-                        </td>
+                        <td class="inventory-action-col">${actions || '<span style="color:var(--text-muted);font-size:12px">Chỉ xem</span>'}</td>
                     </tr>`;
             });
             safeCreateIcons();
         }
 
-        function toggleOutOfStock(id, checked) {
-            const prod = inventoryData.find(p => String(p.id) === String(id));
-            if (!prod) return;
-            prod.outOfStock = !!checked;
-            safeSetItem('dms_inventory', JSON.stringify(inventoryData));
-            renderInventory();
-            updateProductSelect();
-            if (window.saveProductItemToCloud) window.saveProductItemToCloud(prod);
-        }
-
         function isOutOfStock(prodId) {
             const prod = inventoryData.find(p => String(p.id) === String(prodId));
-            return !!(prod && prod.outOfStock);
+            if (!prod) return false;
+            normalizeProductStock(prod);
+            return !!prod.outOfStock;
         }
 
-        function warnOutOfStock(prodId) {
+        function warnOutOfStock(prodId, qty, unit) {
             const prod = inventoryData.find(p => String(p.id) === String(prodId));
-            if (prod && prod.outOfStock) {
-                alert('Sản phẩm "' + prod.name + '" không đủ tồn kho (đã hết hàng)!');
+            if (!prod) return true;
+            normalizeProductStock(prod);
+            const need = (qty != null) ? stockUnitsOf(prod, qty, unit) : 0;
+            const remain = remainingStockAfterTemps(prodId);
+            if (prod.outOfStock || remain <= 0) {
+                alert('Sản phẩm "' + prod.name + '" đã hết tồn kho!');
+                return true;
+            }
+            if (need > 0 && remain < need) {
+                alert('Sản phẩm "' + prod.name + '" không đủ tồn (còn ' + formatStockDisplay({ stockQty: remain, qct: prod.qct }) + ', cần ' + formatDisplayNum(need) + ' lẻ)!');
                 return true;
             }
             return false;
@@ -2349,7 +2652,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         function deleteProduct(id) {
-            if (confirm("Xóa sản phẩm này khỏi kho?")) {
+            if (!canManageInventoryStock()) return alert('Chỉ quản trị viên mới được xóa sản phẩm trong kho chung.');
+            if (confirm("Xóa sản phẩm này khỏi kho dùng chung?")) {
                 inventoryData = inventoryData.filter(p => p.id != id);
                 markPendingDelete('inventory', id);
                 saveInventory();
@@ -2388,30 +2692,39 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         function openAddProductModal() {
+            if (!canManageInventoryStock()) return alert('Chỉ quản trị viên mới được thêm sản phẩm vào kho chung.');
             document.getElementById('modal-product-title').innerText = "Thêm Sản Phẩm Mới";
             document.getElementById('edit-prod-id').value = "";
             document.getElementById('edit-prod-name').value = "";
             document.getElementById('edit-prod-qct').value = "";
+            const thEl = document.getElementById('edit-prod-stock-thung');
+            const leEl = document.getElementById('edit-prod-stock-le');
+            if (thEl) thEl.value = "0";
+            if (leEl) leEl.value = "0";
             document.getElementById('edit-prod-netle').value = "";
             document.getElementById('edit-prod-netthung').value = "";
             document.getElementById('edit-prod-banle').value = "";
             document.getElementById('edit-prod-banthung').value = "";
             initCasePrices();
+            applyProductModalFieldLocks();
             document.getElementById('product-modal').classList.add('active');
         }
 
         function openEditProductModal(id) {
             const prod = inventoryData.find(p => p.id == id);
             if (!prod) return;
-            document.getElementById('modal-product-title').innerText = "Chỉnh Sửa Sản Phẩm Kho";
+            if (!canEditSellPrice() && !canManageInventoryStock()) return alert('Bạn không có quyền chỉnh sửa sản phẩm.');
+            document.getElementById('modal-product-title').innerText = canManageInventoryStock() ? "Chỉnh Sửa Sản Phẩm Kho" : "Sửa giá bán";
             document.getElementById('edit-prod-id').value = prod.id;
             document.getElementById('edit-prod-name').value = prod.name;
             document.getElementById('edit-prod-qct').value = formatDisplayNum(prod.qct);
+            fillStockInputsFromProduct(prod);
             document.getElementById('edit-prod-netle').value = formatDisplayNum(prod.netLe);
             document.getElementById('edit-prod-netthung').value = formatDisplayNum(prod.netThung);
             document.getElementById('edit-prod-banle').value = formatDisplayNum(prod.banLe);
             document.getElementById('edit-prod-banthung').value = formatDisplayNum(prod.banThung);
             initCasePrices();
+            applyProductModalFieldLocks();
             document.getElementById('product-modal').classList.add('active');
         }
 
@@ -2421,23 +2734,41 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
 
         function saveProductModal() {
             const id = document.getElementById('edit-prod-id').value;
+            const isAdmin = canManageInventoryStock();
+            const canSell = canEditSellPrice();
+            if (!isAdmin && !canSell) return alert('Bạn không có quyền lưu sản phẩm.');
+            if (!id && !isAdmin) return alert('Chỉ quản trị viên mới được thêm sản phẩm.');
             const name = document.getElementById('edit-prod-name').value.trim();
             if (!name) return alert("Nhập tên sản phẩm!");
-            const qct = parseVnNum(document.getElementById('edit-prod-qct').value);
-            const netLe = parseVnNum(document.getElementById('edit-prod-netle').value);
-            const netThung = parseVnNum(document.getElementById('edit-prod-netthung').value) || calcCasePrice('net');
             const banLe = parseVnNum(document.getElementById('edit-prod-banle').value);
             const banThung = parseVnNum(document.getElementById('edit-prod-banthung').value) || calcCasePrice('ban');
             let savedItem = null;
             if (id) {
                 const prod = inventoryData.find(p => p.id == id);
-                if (prod) {
+                if (!prod) return alert('Không tìm thấy sản phẩm.');
+                if (isAdmin) {
+                    const qct = parseVnNum(document.getElementById('edit-prod-qct').value);
+                    const netLe = parseVnNum(document.getElementById('edit-prod-netle').value);
+                    const netThung = parseVnNum(document.getElementById('edit-prod-netthung').value) || calcCasePrice('net');
+                    let stockQty = readStockQtyFromInputs(qct);
+                    if (!Number.isFinite(stockQty) || stockQty < 0) stockQty = 0;
                     prod.name = name; prod.qct = qct; prod.netLe = netLe;
-                    prod.netThung = netThung; prod.banLe = banLe; prod.banThung = banThung;
-                    savedItem = prod;
+                    prod.netThung = netThung; prod.stockQty = stockQty;
+                    prod.banLe = banLe; prod.banThung = banThung;
+                    normalizeProductStock(prod);
+                } else {
+                    // User chỉ được sửa giá bán
+                    prod.banLe = banLe; prod.banThung = banThung;
                 }
+                savedItem = prod;
             } else {
-                savedItem = { id: newId(), name, qct, netLe, netThung, banLe, banThung, outOfStock: false };
+                const qct = parseVnNum(document.getElementById('edit-prod-qct').value);
+                const netLe = parseVnNum(document.getElementById('edit-prod-netle').value);
+                const netThung = parseVnNum(document.getElementById('edit-prod-netthung').value) || calcCasePrice('net');
+                let stockQty = readStockQtyFromInputs(qct);
+                if (!Number.isFinite(stockQty) || stockQty < 0) stockQty = 0;
+                savedItem = { id: newId(), name, qct, stockQty, netLe, netThung, banLe, banThung, outOfStock: false };
+                normalizeProductStock(savedItem);
                 inventoryData.push(savedItem);
             }
             saveInventory();
@@ -2469,7 +2800,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (qty <= 0) return alert("Số lượng phải lớn hơn 0!");
             const prod = inventoryData.find(p => p.id == prodId);
             if (!prod) return;
-            if (warnOutOfStock(prod.id)) return;
+            if (warnOutOfStock(prod.id, qty, unit)) return;
 
             let giaBanDefault = (unit === 'Thùng' || unit === 'T') ? prod.banThung : prod.banLe;
             let giaBan = customPriceInput !== "" ? parseVnNum(customPriceInput) : giaBanDefault;
@@ -2542,6 +2873,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             cleanOldOrders();
             safeSetItem('dms_orders', JSON.stringify(ordersData));
             if (window.saveOrderToCloud) window.saveOrderToCloud(newOrder);
+            // Trừ tồn kho dùng chung theo số lượng bán
+            applyOrderStockChange(newOrder.items, -1);
 
             tempItems = [];
             document.getElementById('order-customer').value = "";
@@ -2749,9 +3082,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
 
         function deleteOrder(orderId) {
             if (confirm("Bạn có chắc chắn muốn xóa đơn hàng này không?")) {
+                const removed = ordersData.find(o => o.id == orderId);
                 ordersData = ordersData.filter(o => o.id != orderId);
                 markPendingDelete('orders', orderId);
                 safeSetItem('dms_orders', JSON.stringify(ordersData));
+                if (removed && removed.items) applyOrderStockChange(removed.items, +1); // hoàn tồn
                 renderHistory();
                 renderStats();
                 renderCurrentMonthDiff();
@@ -2796,6 +3131,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             posInput.value = posInput.dataset.initial = ordersOfDate(order.date).indexOf(order) + 1;
             updateEditOrderPosHint();
             editingOrderItems = JSON.parse(JSON.stringify(order.items));
+            window.__editOrderStockSnapshot = JSON.parse(JSON.stringify(order.items || []));
             renderEditOrderTable();
             const addSel = document.getElementById('edit-add-product'); addSel.innerHTML = '<option value="">-- Chọn sản phẩm --</option>';
             inventoryData.forEach(p => addSel.insertAdjacentHTML('beforeend', `<option value="${escHtml(p.id)}">${escHtml(p.name)}${p.outOfStock ? ' (Hết hàng)' : ''}</option>`));
@@ -2867,7 +3203,22 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const color = document.getElementById('edit-add-color').value.trim();
             const prod = inventoryData.find(p => String(p.id) === String(prodId));
             if (!prod) return alert('Vui lòng chọn sản phẩm cần thêm.');
-            if (warnOutOfStock(prod.id)) return;
+            // Tồn còn lại = tồn hiện tại + đã snapshot đơn cũ - các dòng đang sửa
+            const snap = window.__editOrderStockSnapshot || [];
+            let virtual = availableStockLoose(prod.id);
+            snap.forEach(it => {
+                if (String(it.prodId) === String(prod.id) || it.productName === prod.name)
+                    virtual += stockUnitsOf(prod, it.qty, it.unit);
+            });
+            (editingOrderItems || []).forEach(it => {
+                if (String(it.prodId) === String(prod.id) || it.productName === prod.name)
+                    virtual -= stockUnitsOf(prod, it.qty, it.unit);
+            });
+            const need = stockUnitsOf(prod, qty, unit);
+            if (virtual < need) {
+                alert('Sản phẩm "' + prod.name + '" không đủ tồn kho!');
+                return;
+            }
             if (qty <= 0) return alert('Số lượng phải lớn hơn 0.');
             const isCase = unit === 'Thùng' || unit === 'T';
             const giaBan = customPrice !== '' ? parseVnNum(customPrice) : parseVnNum(isCase ? prod.banThung : prod.banLe);
@@ -2914,10 +3265,15 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     totalRaw += it.tienHangGoc;
                     totalDiff += it.chenhLech;
                 });
+                const oldItems = window.__editOrderStockSnapshot || [];
                 order.items = JSON.parse(JSON.stringify(editingOrderItems));
                 order.totalRaw = totalRaw;
                 order.totalPay = totalRaw - discount;
                 order.totalDiff = totalDiff - discount;
+                // Hoàn tồn cũ rồi trừ tồn mới (đơn đã sửa)
+                applyOrderStockChange(oldItems, +1, { skipRender: true });
+                applyOrderStockChange(order.items, -1);
+                window.__editOrderStockSnapshot = null;
                 const posInput = document.getElementById('edit-order-pos');
                 const newPos = parseInt(posInput.value, 10);
                 const moved = newPos && String(newPos) !== posInput.dataset.initial ? moveOrderTo(order, newPos) : [];
@@ -4916,7 +5272,8 @@ html[data-theme="dark"] #users-admin-list .badge-no{background:#7f1d1d;color:#fe
                         if (toClear.length) await Promise.race([Promise.all(toClear.map(id => deleteDoc(doc(db, 'users', UID, 'deletedCustomers', id)).catch(() => {}))), wait(8000)]);
                     }
                     const jobs = [];
-                    ['inventory', 'orders', 'customers'].forEach(kind => (push[kind] || []).forEach(d => jobs.push(() => pushFields(kind, d.id, { ...strip(d), deleted: false }))));
+                    ['orders', 'customers'].forEach(kind => (push[kind] || []).forEach(d => jobs.push(() => pushFields(kind, d.id, { ...strip(d), deleted: false }))));
+                    (push.inventory || []).forEach(d => jobs.push(() => (window.pushSharedInventoryFields || (() => Promise.resolve(false)))(d.id, { ...strip(d), deleted: false })));
                     (push.targets || []).forEach(t => jobs.push(() => pushFields('targets', t.month, { month: t.month, khoan: t.khoan, dmsInput: t.dmsInput, targetLevel: t.targetLevel })));
                     const stats = { ok: 0, pending: 0, failed: 0 };
                     let done = 0, offline = false;
@@ -4933,14 +5290,61 @@ html[data-theme="dark"] #users-admin-list .badge-no{background:#7f1d1d;color:#fe
 
                 const listenOpts = { includeMetadataChanges: true };
 
-                onSnapshot(collection(db, 'users', UID, "inventory"), listenOpts, (snapshot) => {
+                // KHO DÙNG CHUNG TOÀN HỆ THỐNG: collection sharedInventory (không theo UID)
+                function invDocRef(id) { return doc(db, 'sharedInventory', String(id)); }
+                function invColRef() { return collection(db, 'sharedInventory'); }
+                window.pushSharedInventoryFields = function pushSharedInventoryFields(id, fields) {
+                    if (!fields || !Object.keys(fields).length) return Promise.resolve(true);
+                    const f = JSON.parse(JSON.stringify(fields));
+                    return cloudWrite('inventory', () => setDoc(invDocRef(id), patchOf('inventory', id, f), { merge: true }), () => syncCommit('inventory', id, f));
+                };
+                window.softDeleteSharedInventory = function softDeleteSharedInventory(id) {
+                    return cloudWrite('việc xóa', () => setDoc(invDocRef(id), { ...patchOf('inventory', id, {}), deleted: true, deletedAt: Date.now() }, { merge: true }), () => clearPendingDelete('inventory', id));
+                };
+                const pushSharedInventoryFields = window.pushSharedInventoryFields;
+                const softDeleteSharedInventory = window.softDeleteSharedInventory;
+                
+                // Admin: nếu sharedInventory trống mà máy còn kho local → đẩy lên kho chung một lần
+                if (isAdmin && inventoryData.length) {
+                    getDocs(invColRef()).then(snap => {
+                        if (!snap.empty) return;
+                        console.info('Seed sharedInventory từ dữ liệu local admin…');
+                        inventoryData.forEach(item => {
+                            const clean = JSON.parse(JSON.stringify(item));
+                            normalizeProductStock(clean);
+                            pushSharedInventoryFields(clean.id, clean);
+                        });
+                    }).catch(e => console.warn('Không seed sharedInventory:', e));
+                }
+
+                onSnapshot(invColRef(), listenOpts, (snapshot) => {
                     try {
                         const fromCache = snapshot.metadata.fromCache;
                         if (fromCache && snapshot.empty) return;
-                        const cloud = [], pw = new Set(); snapshot.forEach(d => { const x = d.data(); cloud.push(x); if (d.metadata.hasPendingWrites) pw.add(String(x.id)); });
+                        const cloud = [], pw = new Set();
+                        snapshot.forEach(d => {
+                            const x = d.data() || {};
+                            if (!x.id) x.id = d.id;
+                            cloud.push(x);
+                            if (d.metadata.hasPendingWrites) pw.add(String(x.id));
+                        });
                         const r = mergeCloudCollection('inventory', inventoryData, cloud, fromCache, pw);
-                        r.toUpload.forEach(u => syncUpload('inventory', u));
-                        r.toDelete.forEach(id => softDelete('inventory', id));
+                        // Chỉ admin mới upload meta/tồn; user có thể upload giá bán nếu được phép
+                        r.toUpload.forEach(u => {
+                            if (window.dmsIsAdmin || (typeof window.canEditTab === 'function' && window.canEditTab('inventory'))) {
+                                const push = u.push || syncDiff('inventory', u.id, u.doc);
+                                if (!window.dmsIsAdmin && push) {
+                                    // User chỉ đẩy giá bán
+                                    const only = {};
+                                    if ('banLe' in push) only.banLe = push.banLe;
+                                    if ('banThung' in push) only.banThung = push.banThung;
+                                    if (Object.keys(only).length) pushSharedInventoryFields(u.id, only);
+                                } else {
+                                    pushSharedInventoryFields(u.id, push);
+                                }
+                            }
+                        });
+                        if (window.dmsIsAdmin) r.toDelete.forEach(id => softDeleteSharedInventory(id));
                         const merged = sanitizeInventory(r.merged);
                         const before = JSON.stringify(inventoryData);
                         inventoryData = merged; sortInventory();
@@ -4969,13 +5373,34 @@ html[data-theme="dark"] #users-admin-list .badge-no{background:#7f1d1d;color:#fe
                     } catch (e) { console.error("Lỗi đồng bộ đơn hàng:", e); }
                 }, (error) => console.warn("Firestore offline mode active"));
 
-                window.saveInventoryToCloud = function() { // chỉ đẩy các trường đã đổi, không đẩy cả kho
-                    return Promise.all(inventoryData.map(item => pushFields('inventory', item.id, syncDiff('inventory', item.id, item))));
+                window.saveInventoryToCloud = function() {
+                    return Promise.all(inventoryData.map(item => {
+                        const diff = syncDiff('inventory', item.id, item);
+                        if (!window.dmsIsAdmin) {
+                            const only = {};
+                            if ('banLe' in diff) only.banLe = diff.banLe;
+                            if ('banThung' in diff) only.banThung = diff.banThung;
+                            return Object.keys(only).length ? pushSharedInventoryFields(item.id, only) : Promise.resolve(true);
+                        }
+                        return pushSharedInventoryFields(item.id, diff);
+                    }));
                 };
-                window.saveProductItemToCloud = function(item) { return pushFields('inventory', item.id, syncDiff('inventory', item.id, item)); };
+                window.saveProductItemToCloud = function(item) {
+                    const diff = syncDiff('inventory', item.id, item);
+                    if (!window.dmsIsAdmin) {
+                        const only = {};
+                        if ('banLe' in diff) only.banLe = diff.banLe;
+                        if ('banThung' in diff) only.banThung = diff.banThung;
+                        // Cho phép user đẩy cả stockQty khi trừ tồn lúc bán (mọi tài khoản đã đăng nhập)
+                        if ('stockQty' in diff) only.stockQty = diff.stockQty;
+                        if ('outOfStock' in diff) only.outOfStock = diff.outOfStock;
+                        return Object.keys(only).length ? pushSharedInventoryFields(item.id, only) : Promise.resolve(true);
+                    }
+                    return pushSharedInventoryFields(item.id, diff);
+                };
                 window.saveOrderToCloud = function(o) { return pushFields('orders', o.id, syncDiff('orders', o.id, o)); };
                 window.deleteOrderFromCloud = function(orderId) { return softDelete('orders', orderId); };
-                window.deleteProductFromCloud = function(productId) { return softDelete('inventory', productId); };
+                window.deleteProductFromCloud = function(productId) { return softDeleteSharedInventory(productId); };
                 window.saveTargetToCloud = function(monthKey, t) { return pushFields('targets', monthKey, { month: monthKey, ...syncDiff('targets', monthKey, t) }); };
 
                 const customerStatus = () => document.getElementById("customer-sync-status");
