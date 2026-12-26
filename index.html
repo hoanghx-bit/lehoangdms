@@ -1298,11 +1298,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     <div id="target-form-wrap" class="target-form">
                         <div class="form-group">
                             <label>Doanh số Khoán</label>
-                            <input type="number" id="target-khoan" class="form-control" placeholder="Nhập doanh số khoán cả tháng..." min="0" step="any">
+                            <input type="text" inputmode="decimal" id="target-khoan" class="form-control" placeholder="Nhập doanh số khoán cả tháng..." min="0" step="any">
                         </div>
                         <div class="form-group">
                             <label>Doanh số DMS</label>
-                            <input type="number" id="target-dms-input" class="form-control" placeholder="Nhập doanh số DMS..." min="0" step="any">
+                            <input type="text" inputmode="decimal" id="target-dms-input" class="form-control" placeholder="Nhập doanh số DMS..." min="0" step="any">
                         </div>
                         <div class="form-group">
                             <label>&nbsp;</label>
@@ -1446,7 +1446,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         </div>
                         <div class="form-group">
                             <label>Giá Tùy Chỉnh (đ/đơn vị):</label>
-                            <input type="number" id="order-custom-price" class="form-control" placeholder="Mặc định từ kho" min="0" step="any">
+                            <input type="text" inputmode="decimal" id="order-custom-price" class="form-control" placeholder="Mặc định từ kho" min="0" step="any">
                         </div>
                         <div class="form-group" style="grid-column: span 2;">
                             <label>Màu sắc:</label>
@@ -1489,7 +1489,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">CHIẾT KHẤU ĐƠN (VNĐ):</span>
-                                <input type="number" id="temp-order-discount" class="form-control" value="0" min="0" step="any" style="width: 130px; font-weight: bold; margin-top: 2px;" oninput="renderTempOrder()" placeholder="0">
+                                <input type="text" inputmode="decimal" id="temp-order-discount" class="form-control" value="0" min="0" step="any" style="width: 130px; font-weight: bold; margin-top: 2px;" oninput="renderTempOrder()" placeholder="0">
                             </div>
                             <div class="metric-item">
                                 <span class="metric-label">TIỀN PHẢI THU:</span>
@@ -1871,7 +1871,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             <div class="form-grid" style="grid-template-columns: 2fr 1fr 1fr; margin-bottom: 15px;">
                 <div class="form-group"><label>Tên Khách Hàng:</label><input type="text" id="edit-order-customer" class="form-control"></div>
                 <div class="form-group"><label>Ngày Lên Đơn:</label><input type="date" id="edit-order-date" class="form-control" onchange="updateEditOrderPosHint()"></div>
-                <div class="form-group"><label>Chiết Khấu:</label><input type="number" id="edit-order-discount" class="form-control" value="0" step="any"></div>
+                <div class="form-group"><label>Chiết Khấu:</label><input type="text" inputmode="decimal" id="edit-order-discount" class="form-control" value="0" step="any"></div>
                 <div class="form-group"><label id="edit-order-pos-label" for="edit-order-pos">STT đơn trong ngày:</label><input type="number" id="edit-order-pos" class="form-control" min="1" step="1"></div>
                 <div class="form-group" style="grid-column: span 2;"><label>Ghi Chú Đơn Hàng:</label><input type="text" id="edit-order-note" class="form-control"></div>
             </div>
@@ -1879,7 +1879,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 <div class="form-group"><label>Thêm sản phẩm</label><select id="edit-add-product" class="form-control" onchange="if(this.value && warnOutOfStock(this.value)) this.value='';"></select></div>
                 <div class="form-group"><label>Số lượng</label><input id="edit-add-qty" type="number" min="0.1" step="any" value="1" class="form-control"></div>
                 <div class="form-group"><label>Đơn vị</label><select id="edit-add-unit" class="form-control"><option>Thùng</option><option>Hộp</option><option>Gói</option><option>Dây</option></select></div>
-                <div class="form-group"><label>Giá bán tùy chỉnh</label><input id="edit-add-price" type="number" min="0" class="form-control" placeholder="Theo kho"></div>
+                <div class="form-group"><label>Giá bán tùy chỉnh</label><input id="edit-add-price" type="text" inputmode="decimal" min="0" class="form-control" placeholder="Theo kho"></div>
                 <div class="form-group"><label>Màu</label><div style="display:flex;gap:6px"><input id="edit-add-color" class="form-control" placeholder="Màu"><button class="btn btn-primary" onclick="addItemToEditedOrder()">Thêm</button></div></div>
             </div>
             <div class="table-responsive">
@@ -2005,6 +2005,19 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 return p;
             });
         }
+        /** Tìm sản phẩm theo id (không fallback theo tên — tránh trừ/hoàn nhầm SP đổi tên) */
+        function findProductById(prodId) {
+            if (prodId == null || prodId === '') return null;
+            return inventoryData.find(p => String(p.id) === String(prodId)) || null;
+        }
+        /** Chỉ dùng khi hiển thị/thống kê: ưu tiên id, sau đó tên */
+        function findProductByIdOrName(prodId, productName) {
+            const byId = findProductById(prodId);
+            if (byId) return byId;
+            const name = String(productName || '').trim().toLocaleLowerCase('vi');
+            if (!name) return null;
+            return inventoryData.find(p => String(p.name || '').trim().toLocaleLowerCase('vi') === name) || null;
+        }
         /** Số đơn vị lẻ tương ứng qty + đơn vị (Thùng = qty × QC/T) */
         function stockUnitsOf(prod, qty, unit) {
             const q = Number(qty) || 0;
@@ -2047,7 +2060,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!Number.isFinite(t) || t < 0) t = 0;
             if (!Number.isFinite(l) || l < 0) l = 0;
             // Làm tròn thùng về bội số 0.5 gần nhất (xuống nếu lệch quá nhỏ)
-            t = Math.round(t * 2) / 2;
+            
             const q = Number(qct) || 0;
             const total = (q > 0 ? t * q : 0) + l;
             return Math.round(Math.max(0, total) * 100) / 100;
@@ -2104,18 +2117,25 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
             return prod;
         }
-        /** sign = -1 khi bán, +1 khi hoàn tồn (xóa/sửa đơn) */
+        /** sign = -1 khi bán, +1 khi hoàn tồn (xóa/sửa đơn) — chỉ theo prodId */
         function applyOrderStockChange(items, sign, opts) {
             if (!Array.isArray(items)) return;
             const touched = new Map();
+            const skipped = [];
             items.forEach(it => {
                 if (!it) return;
-                const prod = inventoryData.find(p => (it.prodId != null && String(p.id) === String(it.prodId)) || p.name === it.productName);
-                if (!prod) return;
+                const prod = findProductById(it.prodId);
+                if (!prod) {
+                    if (it.productName) skipped.push(it.productName);
+                    return;
+                }
                 const units = stockUnitsOf(prod, it.qty, it.unit);
                 const id = String(prod.id);
                 touched.set(id, (touched.get(id) || 0) + sign * units);
             });
+            if (skipped.length && !(opts && opts.silent)) {
+                console.warn('Bỏ qua trừ/hoàn tồn vì thiếu prodId hoặc SP đã xóa:', skipped.join(', '));
+            }
             touched.forEach((delta, id) => applyStockDelta(id, delta, opts));
             if (!(opts && opts.skipRender)) {
                 renderInventory();
@@ -2126,18 +2146,15 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const prod = inventoryData.find(p => String(p.id) === String(prodId));
             return Number(prod && prod.stockQty) || 0;
         }
-        /** Tồn còn lại sau các dòng tạm (cùng sản phẩm) */
+        /** Tồn còn lại sau các dòng tạm (cùng sản phẩm) — chỉ theo prodId */
         function remainingStockAfterTemps(prodId, extraItems) {
             let have = availableStockLoose(prodId);
+            const prod = findProductById(prodId);
+            if (!prod) return have;
             const list = Array.isArray(extraItems) ? extraItems : (typeof tempItems !== 'undefined' ? tempItems : []);
             list.forEach(it => {
-                if (!it) return;
-                if (String(it.prodId) !== String(prodId) && !(it.prodId == null && it.productName)) return;
-                const prod = inventoryData.find(p => String(p.id) === String(prodId));
-                if (!prod) return;
-                if (String(it.prodId) === String(prodId) || it.productName === prod.name) {
-                    have -= stockUnitsOf(prod, it.qty, it.unit);
-                }
+                if (!it || String(it.prodId) !== String(prodId)) return;
+                have -= stockUnitsOf(prod, it.qty, it.unit);
             });
             return Math.round(have * 100) / 100;
         }
@@ -2357,21 +2374,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         function cleanOldOrders() {
-            const oneYearAgo = new Date();
-            oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-            oneYearAgo.setHours(0, 0, 0, 0);
-
-            const initialCount = ordersData.length;
-            ordersData = ordersData.filter(order => {
-                if (!order.date) return true;
-                const orderDate = new Date(order.date);
-                if (isNaN(orderDate.getTime())) return true;
-                return orderDate >= oneYearAgo;
-            });
-
-            if (ordersData.length !== initialCount) {
-                safeSetItem('dms_orders', JSON.stringify(ordersData));
-            }
+            // Giữ toàn bộ đơn, không tự xóa đơn quá 1 năm
         }
 
         document.addEventListener("DOMContentLoaded", () => {
@@ -2380,7 +2383,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
             cleanOldOrders();
             safeCreateIcons();
-            const today = new Date().toISOString().split('T')[0];
+            const today = localDateKey();
             document.getElementById('history-date-filter').value = today;
             document.getElementById('stats-date').value = today;
 
@@ -2464,11 +2467,61 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (typeof window.applyTabPermissions === 'function') window.applyTabPermissions(tabId);
         }
 
+        // Tiền hàng nhập theo đơn vị NGHÌN đồng (100 = 100.000đ)
+        function isBadAmount(text) {
+            const t = String(text ?? '').trim();
+            return t !== '' && (!/^\d[\d.,]*$/.test(t) || parseVnNum(t) < 0);
+        }
+        function confirmPrice(price, listPrice) {
+            if (!(listPrice > 0) || price <= listPrice * 10) return true;
+            return confirm(`Giá ${formatDisplayNum(price)} cao hơn 10 lần giá bảng ${formatDisplayNum(listPrice)}. Giá nhập theo NGHÌN đồng. Vẫn dùng giá này?`);
+        }
+        function confirmNet(prod, giaNet) {
+            return giaNet > 0 || confirm(`"${prod.name}" chưa có giá nét, chênh lệch sẽ bằng toàn bộ tiền bán. Vẫn thêm?`);
+        }
+        function checkDiscount(text, total) {
+            if (!isBadAmount(text) && parseVnNum(text) <= total) return true;
+            alert(`Chiết khấu phải từ 0 đến ${formatDisplayNum(total)} (đơn vị nghìn đồng).`);
+            return false;
+        }
+        const sameName = (a, b) => String(a || '').trim().toLocaleLowerCase('vi') === String(b || '').trim().toLocaleLowerCase('vi');
+        function resolveCustomerId(name, preferredId) {
+            if (preferredId != null && preferredId !== '' && customersData.some(c => String(customerIdOf(c)) === String(preferredId) && sameName(c.name, name))) return preferredId;
+            const found = customersData.filter(c => sameName(c.name, name));
+            return found.length === 1 ? customerIdOf(found[0]) : null;
+        }
+        function unitsByProduct(items) {
+            const map = new Map();
+            (items || []).forEach(it => {
+                const prod = findProductById(it && it.prodId);
+                if (prod) map.set(prod, (map.get(prod) || 0) + stockUnitsOf(prod, it.qty, it.unit));
+            });
+            return map;
+        }
+        // Chặn nếu phần tăng thêm so với đơn cũ vượt tồn kho (chỉ theo prodId)
+        function checkStock(newItems, oldItems) {
+            const missing = (newItems || []).find(it => it && !findProductById(it.prodId));
+            if (missing) {
+                alert(`Sản phẩm "${missing.productName || missing.prodId}" không còn trong kho (thiếu mã SP). Hãy xóa khỏi đơn.`);
+                return false;
+            }
+            const before = unitsByProduct(oldItems);
+            for (const [prod, units] of unitsByProduct(newItems)) {
+                const extra = units - (before.get(prod) || 0);
+                if (extra > 1e-9 && extra > (Number(prod.stockQty) || 0) + 1e-9) {
+                    alert(`Sản phẩm "${prod.name}" không đủ tồn kho (còn ${formatStockDisplay(prod)}).`);
+                    return false;
+                }
+            }
+            return true;
+        }
+
         function parseVnNum(val) {
             if (val === null || val === undefined || val === '') return 0;
             if (typeof val === 'number') return val;
             let str = val.toString().trim();
-            if (str.includes(',') && str.includes('.')) str = str.replace(/\./g, '').replace(',', '.');
+            if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(str)) str = str.replace(/\./g, '').replace(',', '.'); // 1.200 = 1200
+            else if (str.includes(',') && str.includes('.')) str = str.replace(/\./g, '').replace(',', '.');
             else if (str.includes(',')) str = str.replace(',', '.');
             let parsed = parseFloat(str);
             return isNaN(parsed) ? 0 : parsed;
@@ -2501,7 +2554,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 const hasValidRows = rows.slice(2).some(r => r && r[1]);
                 if (!hasValidRows) { e.target.value = ''; return alert('File Excel không có dòng sản phẩm hợp lệ. Dữ liệu kho hiện tại được giữ nguyên.'); }
                 if (!canManageInventoryStock()) { e.target.value = ''; return alert('Chỉ quản trị viên mới được nhập kho từ Excel.'); }
+                if (!confirm(`Thay toàn bộ kho (${inventoryData.length} sản phẩm) bằng dữ liệu trong file?`)) { e.target.value = ''; return; }
                 const previousIds = inventoryData.map(p => p.id);
+                const oldStock = inventoryData.map(p => ({ name: p.name, qty: p.stockQty }));
                 const hdr = rows[1] || [];
                 const hasStockCol = !!(hdr[3] && /tồn|ton|stock/i.test(String(hdr[3])));
                 // Cột D = Tồn kho (lẻ); nếu file cũ không có thì mặc định 0
@@ -2510,13 +2565,14 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     const row = rows[i];
                     if (row && row[1]) {
                         let name = row[1].toString().trim();
-                        let qct = parseVnNum(row[2]);
-                        let stockQty = hasStockCol ? parseVnNum(row[3]) : parseVnNum(row[3]);
+                        let qct = Math.max(0, parseVnNum(row[2]));
+                        const shift = hasStockCol ? 0 : -1; // file cũ không có cột Tồn kho
+                        let stockQty = hasStockCol ? parseVnNum(row[3]) : (oldStock.find(o => sameName(o.name, name))?.qty || 0);
                         if (!Number.isFinite(stockQty) || stockQty < 0) stockQty = 0;
-                        let netLe = parseVnNum(row[4]);
-                        let netThung = parseVnNum(row[5]);
-                        let banLe = parseVnNum(row[6]);
-                        let banThung = parseVnNum(row[7]);
+                        let netLe = Math.max(0, parseVnNum(row[4 + shift]));
+                        let netThung = Math.max(0, parseVnNum(row[5 + shift]));
+                        let banLe = Math.max(0, parseVnNum(row[6 + shift]));
+                        let banThung = Math.max(0, parseVnNum(row[7 + shift]));
                         if (!netThung && netLe && qct) netThung = netLe * qct;
                         if (!banThung && banLe && qct) banThung = banLe * qct;
                         const item = { id: newId(), name, qct, stockQty, netLe, netThung, banLe, banThung, outOfStock: false };
@@ -2552,7 +2608,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             ws['!cols'] = [{wch:5},{wch:38},{wch:8},{wch:14},{wch:12},{wch:14},{wch:12},{wch:14}];
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, 'Kho');
-            XLSX.writeFile(wb, 'Kho_Hang_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+            XLSX.writeFile(wb, 'Kho_Hang_' + localDateKey() + '.xlsx');
         }
 
         function toggleInventoryEditMode() {
@@ -2774,6 +2830,13 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!id && !isAdmin) return alert('Chỉ quản trị viên mới được thêm sản phẩm.');
             const name = document.getElementById('edit-prod-name').value.trim();
             if (!name) return alert("Nhập tên sản phẩm!");
+            const badField = ['qct','stock-thung','stock-le','netle','netthung','banle','banthung'].some(k => {
+                const el = document.getElementById('edit-prod-' + k);
+                return el && !el.disabled && isBadAmount(el.value);
+            });
+            if (badField) return alert('QC/T, tồn kho và giá phải là số không âm.');
+            const current = inventoryData.find(p => String(p.id) === String(id));
+            if (isAdmin && (!current || !sameName(current.name, name)) && inventoryData.some(p => String(p.id) !== String(id) && sameName(p.name, name))) return alert('Đã có sản phẩm trùng tên trong kho.');
             const banLe = parseVnNum(document.getElementById('edit-prod-banle').value);
             const banThung = parseVnNum(document.getElementById('edit-prod-banthung').value) || calcCasePrice('ban');
             let savedItem = null;
@@ -2835,10 +2898,16 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const prod = inventoryData.find(p => p.id == prodId);
             if (!prod) return;
             if (warnOutOfStock(prod.id, qty, unit)) return;
+            if (isBadAmount(customPriceInput)) return alert("Giá bán không hợp lệ (đơn vị nghìn đồng).");
 
             let giaBanDefault = getUserSellPrice(prod, unit);
             let giaBan = customPriceInput !== "" ? parseVnNum(customPriceInput) : giaBanDefault;
             let giaNet = (unit === 'Thùng' || unit === 'T') ? prod.netThung : prod.netLe;
+            if (!confirmPrice(giaBan, getUserSellPrice(prod, unit)) || !confirmNet(prod, parseVnNum(giaNet))) return;
+            if (tempItems.length && !sameName(tempItems[0].customer, customer)) {
+                if (!confirm(`Đơn tạm đang của "${tempItems[0].customer}". Chuyển cả đơn sang "${customer}"?`)) return;
+                tempItems.forEach(it => it.customer = customer);
+            }
             let tienHangGoc = giaBan * qty;
             let chenhLech = (giaBan - giaNet) * qty;
 
@@ -2888,15 +2957,19 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
 
         function saveFinalOrder(finishAfterSave = false) {
             if (tempItems.length === 0) return alert("Đơn hàng trống!");
-            const today = new Date().toISOString().split('T')[0];
+            const today = localDateKey();
             const discount = parseVnNum(document.getElementById('temp-order-discount').value);
             const orderNote = document.getElementById('temp-order-note').value.trim();
 
             let totalRaw = 0, totalDiff = 0;
             tempItems.forEach(item => { totalRaw += item.tienHangGoc; totalDiff += item.chenhLech; });
-            const orderCustomerId = currentVisitCustomerId != null
-                ? currentVisitCustomerId
-                : (document.getElementById('order-customer-id')?.value || null);
+            const typedName = document.getElementById('order-customer').value.trim();
+            if (typedName && !sameName(typedName, tempItems[0].customer)) return alert(`Tên khách đang là "${typedName}" nhưng đơn tạm của "${tempItems[0].customer}". Sửa lại tên hoặc thêm sản phẩm để chuyển đơn.`);
+            if (!checkDiscount(document.getElementById('temp-order-discount').value, totalRaw)) return;
+            const missing = tempItems.find(it => !inventoryData.some(p => String(p.id) === String(it.prodId)));
+            if (missing) return alert(`Sản phẩm "${missing.productName}" không còn trong kho. Hãy xóa khỏi đơn tạm.`);
+            if (!checkStock(tempItems, [])) return;
+            const orderCustomerId = resolveCustomerId(tempItems[0].customer, currentVisitCustomerId ?? document.getElementById('order-customer-id')?.value);
             const newOrder = {
                 id: newId(), date: today, customer: tempItems[0].customer,
                 customerId: orderCustomerId || null,
@@ -3205,20 +3278,36 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             safeCreateIcons();
         }
 
+        const editUnitPrices = new WeakMap(); // giá trước khi đổi Thùng/lẻ
+
         function updateEditItem(idx, field, val) {
             let item = editingOrderItems[idx];
             if (field === 'qty') item.qty = parseVnNum(val);
             if (field === 'unit') {
+                const isCaseUnit = u => u === 'Thùng' || u === 'T';
+                const wasCase = isCaseUnit(item.unit), isCase = isCaseUnit(val);
                 item.unit = val;
-                const prod = inventoryData.find(p => p.id == item.prodId || p.name == item.productName);
-                if (prod) {
-                    item.giaBan = (item.unit === 'Thùng' || item.unit === 'T') ? prod.banThung : prod.banLe;
-                    item.giaNet = (item.unit === 'Thùng' || item.unit === 'T') ? prod.netThung : prod.netLe;
+                // Gói/Hộp/Dây cùng giá lẻ: chỉ đổi giá khi chuyển giữa Thùng và lẻ
+                if (wasCase !== isCase) {
+                    const memo = editUnitPrices.get(item) || {};
+                    memo[wasCase] = { giaBan: item.giaBan, giaNet: item.giaNet };
+                    editUnitPrices.set(item, memo);
+                    const prod = findProductById(item.prodId);
+                    if (memo[isCase]) {
+                        Object.assign(item, memo[isCase]);
+                    } else if (prod) {
+                        item.giaBan = getUserSellPrice(prod, val);
+                        item.giaNet = parseVnNum(isCase ? prod.netThung : prod.netLe);
+                    }
                 }
             }
             if (field === 'color') item.color = val.trim();
             if (field === 'giaBan') {
-                item.giaBan = parseVnNum(val);
+                const price = isBadAmount(val) ? NaN : parseVnNum(val);
+                const prod = findProductById(item.prodId);
+                if (isNaN(price)) alert('Giá bán không hợp lệ (đơn vị nghìn đồng).');
+                else if (!prod || confirmPrice(price, getUserSellPrice(prod, item.unit))) item.giaBan = price;
+                setTimeout(renderEditOrderTable);
             }
 
             item.tienHangGoc = item.giaBan * item.qty;
@@ -3241,11 +3330,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const snap = window.__editOrderStockSnapshot || [];
             let virtual = availableStockLoose(prod.id);
             snap.forEach(it => {
-                if (String(it.prodId) === String(prod.id) || it.productName === prod.name)
+                if (String(it.prodId) === String(prod.id))
                     virtual += stockUnitsOf(prod, it.qty, it.unit);
             });
             (editingOrderItems || []).forEach(it => {
-                if (String(it.prodId) === String(prod.id) || it.productName === prod.name)
+                if (String(it.prodId) === String(prod.id))
                     virtual -= stockUnitsOf(prod, it.qty, it.unit);
             });
             const need = stockUnitsOf(prod, qty, unit);
@@ -3255,8 +3344,10 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
             if (qty <= 0) return alert('Số lượng phải lớn hơn 0.');
             const isCase = unit === 'Thùng' || unit === 'T';
-            const giaBan = customPrice !== '' ? parseVnNum(customPrice) : parseVnNum(isCase ? prod.banThung : prod.banLe);
+            const giaBan = customPrice !== '' ? parseVnNum(customPrice) : getUserSellPrice(prod, unit);
             const giaNet = parseVnNum(isCase ? prod.netThung : prod.netLe);
+            if (isBadAmount(customPrice)) return alert('Giá bán không hợp lệ (đơn vị nghìn đồng).');
+            if (!confirmPrice(giaBan, getUserSellPrice(prod, unit)) || !confirmNet(prod, giaNet)) return;
             editingOrderItems.push({prodId:prod.id, productName:prod.name, qty, unit, color, giaBan, giaNet, tienHangGoc:giaBan*qty, chenhLech:(giaBan-giaNet)*qty, customer:document.getElementById('edit-order-customer').value.trim()});
             renderEditOrderTable();
             document.getElementById('edit-add-product').value=''; document.getElementById('edit-add-price').value='';
@@ -3280,13 +3371,15 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
 
             if (!customer) return alert("Vui lòng nhập tên khách hàng!");
             if (editingOrderItems.length === 0) return alert("Đơn hàng phải có ít nhất 1 sản phẩm!");
+            if (!date) return alert("Vui lòng chọn ngày của đơn!");
+            if (editingOrderItems.some(it => !(it.qty > 0))) return alert("Số lượng phải lớn hơn 0!");
+            if (editingOrderItems.some(it => !(it.giaBan >= 0))) return alert("Giá bán không được âm!");
+            if (!checkDiscount(document.getElementById('edit-order-discount').value, editingOrderItems.reduce((t, it) => t + it.giaBan * it.qty, 0))) return;
+            if (!checkStock(editingOrderItems, window.__editOrderStockSnapshot)) return;
             const order = ordersData.find(o => o.id == orderId);
             if (order) {
+                if (!sameName(order.customer, customer)) order.customerId = resolveCustomerId(customer, null);
                 order.customer = customer;
-                const nameMatches = customersData.filter(c => String(c.name || '').trim().toLowerCase() === customer.toLowerCase());
-                if (nameMatches.length === 1) {
-                    order.customerId = customerIdOf(nameMatches[0]);
-                }
                 order.date = date;
                 order.discount = discount;
                 order.orderNote = orderNote;
@@ -3523,7 +3616,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
 
             for (let k of sortedKeys) {
                 let sp = productSummary[k];
-                let prodInfo = inventoryData.find(p => (sp.prodId && p.id == sp.prodId) || p.name === sp.name);
+                let prodInfo = findProductByIdOrName(sp.prodId, sp.name);
                 let qct = prodInfo ? parseVnNum(prodInfo.qct) : 0;
                 let unitName = sp.leUnit || 'gói';
 
@@ -3730,6 +3823,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function saveDashboardTargets() {
             const monthKey = document.getElementById('dashboard-month').value;
             if (!monthKey) return alert("Vui lòng chọn tháng!");
+            if (['target-khoan', 'target-dms-input'].some(i => isBadAmount(document.getElementById(i).value))) return alert('Doanh số khoán/DMS phải là số không âm (đơn vị đồng).');
             const khoan = Math.round(parseVnNum(document.getElementById('target-khoan').value));
             const dmsInput = Math.round(parseVnNum(document.getElementById('target-dms-input').value));
             const targetLevel = getSelectedTargetLevel();
@@ -3837,7 +3931,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 const sums = {};
                 ordersData.filter(o => (o.date || '').startsWith(monthKey)).forEach(order => (order.items || []).forEach(it => {
                     const name = (it.productName || 'Sản phẩm').trim();
-                    const product = inventoryData.find(p => (it.prodId != null && String(p.id) === String(it.prodId)) || p.name === name);
+                    const product = findProductByIdOrName(it.prodId, name);
                     const qct = product ? parseVnNum(product.qct) : 0;
                     const qty = parseVnNum(it.qty);
                     const isCarton = it.unit === 'Thùng' || it.unit === 'T';
@@ -5098,7 +5192,7 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
             try {
                 const [appMod, fsMod, authMod] = await Promise.all([import(FB + "firebase-app.js"), import(FB + "firebase-firestore.js"), import(FB + "firebase-auth.js")]);
                 const { initializeApp, getApp, deleteApp } = appMod;
-                const { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, onSnapshot, doc, setDoc, updateDoc, getDoc, deleteDoc, query, where, getDocs, increment } = fsMod;
+                const { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, onSnapshot, doc, setDoc, updateDoc, getDoc, deleteDoc, query, where, getDocs, increment, runTransaction } = fsMod;
                 let app;
                 try { app = initializeApp(firebaseConfig); } catch (e) { app = getApp(); }
                 // Cổng đăng nhập: chưa đăng nhập thì chưa mở kết nối Firestore
@@ -5288,17 +5382,10 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                 }
 
                 async function autoCleanFirestoreOldOrders() {
-                    try {
-                        const oneYearAgo = new Date(); oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
-                        const cutoffDate = oneYearAgo.toISOString().split('T')[0];
-                        const q = query(collection(db, 'users', UID, "orders"), where("date", "<", cutoffDate));
-                        const querySnapshot = await getDocs(q);
-                        const tasks = [];
-                        querySnapshot.forEach(document => { tasks.push(deleteDoc(doc(db, 'users', UID, "orders", document.id))); });
-                        await Promise.allSettled(tasks);
-                    } catch (e) { console.warn("Lỗi khi tự động dọn dẹp đơn cũ trên Firestore:", e); }
+                    // Free / an toàn dữ liệu: không tự xóa đơn cũ trên cloud (giữ lịch sử).
+                    // Nếu cần dọn tay, admin làm trên Console hoặc export backup trước.
+                    return;
                 }
-                autoCleanFirestoreOldOrders();
 
 
                 // Khôi phục từ file sao lưu: chỉ thêm/cập nhật lên cloud (không xóa gì) và gỡ dấu xóa của các mục được khôi phục
@@ -5349,11 +5436,39 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                     return cloudWrite('việc xóa', () => setDoc(invDocRef(id), { ...patchOf('inventory', id, {}), deleted: true, deletedAt: Date.now() }, { merge: true }), () => clearPendingDelete('inventory', id));
                 };
                 const pushSharedInventoryFields = window.pushSharedInventoryFields;
-                // Bán/hoàn đơn: chỉ cộng/trừ phần chênh lệch trên cloud, không ghi số tồn tuyệt đối
+                // Bán/hoàn đơn: transaction đọc tồn hiện tại rồi cộng/trừ — chặn âm tồn trên cloud (free, không cần Functions)
                 window.pushStockDelta = function (id, delta, localQty) {
                     if (!delta) return Promise.resolve(true);
+                    const dlt = Number(delta) || 0;
                     syncCommit('inventory', id, { stockQty: localQty, outOfStock: localQty <= 0 });
-                    return cloudWrite('inventory', () => setDoc(invDocRef(id), { stockQty: increment(delta), rev: increment(1), updatedAt: Date.now(), updatedBy: SYNC_DEVICE, _ts: { stockQty: Date.now() } }, { merge: true }));
+                    return cloudWrite('inventory', () => runTransaction(db, async (tx) => {
+                        const ref = invDocRef(id);
+                        const snap = await tx.get(ref);
+                        const cur = snap.exists() ? (Number((snap.data() || {}).stockQty) || 0) : 0;
+                        let next = Math.round((cur + dlt) * 100) / 100;
+                        if (dlt < 0 && next < -1e-9) {
+                            const err = new Error('INSUFFICIENT_STOCK');
+                            err.code = 'INSUFFICIENT_STOCK';
+                            err.productId = id;
+                            err.have = cur;
+                            err.need = -dlt;
+                            throw err;
+                        }
+                        if (next < 0) next = 0;
+                        tx.set(ref, {
+                            stockQty: next,
+                            outOfStock: next <= 0,
+                            rev: increment(1),
+                            updatedAt: Date.now(),
+                            updatedBy: SYNC_DEVICE,
+                            _ts: { stockQty: Date.now() }
+                        }, { merge: true });
+                    }).catch(e => {
+                        if (e && (e.code === 'INSUFFICIENT_STOCK' || (e.message || '').includes('INSUFFICIENT_STOCK'))) {
+                            console.warn('Cloud từ chối trừ tồn (không đủ hàng):', id, e);
+                        }
+                        throw e;
+                    }));
                 };
                 (window.__dmsStockQueue || []).splice(0).forEach(a => window.pushStockDelta(...a));
                 const softDeleteSharedInventory = window.softDeleteSharedInventory;
@@ -5481,24 +5596,18 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                 window.saveProductItemToCloud = function(item) {
                     if (!item || item.id == null) return Promise.resolve(false);
                     normalizeProductStock(item);
+                    // Non-admin: không ghi sharedInventory (giá bán cá nhân → productPrices; tồn chỉ qua pushStockDelta)
+                    if (!window.dmsIsAdmin) {
+                        if (typeof window.saveUserSellPriceToCloud === 'function') {
+                            window.saveUserSellPriceToCloud(item.id, { banLe: item.banLe, banThung: item.banThung });
+                        }
+                        return Promise.resolve(true);
+                    }
                     let diff = syncDiff('inventory', item.id, item);
-                    // Luôn gửi kèm tồn + cờ hết hàng khi có stockQty (tránh máy khác kẹt outOfStock cũ)
                     diff = Object.assign({}, diff, {
                         stockQty: item.stockQty,
                         outOfStock: !!item.outOfStock
                     });
-                    if (!window.dmsIsAdmin) {
-                        const only = {};
-                        if ('banLe' in diff && diff.banLe !== undefined) only.banLe = item.banLe;
-                        if ('banThung' in diff && diff.banThung !== undefined) only.banThung = item.banThung;
-                        // User: chỉ đẩy tồn khi vừa bán/hoàn (diff có stockQty so với base)
-                        const baseH = ((syncB()['inventory'] || {})[String(item.id)] || {});
-                        if (baseH.stockQty !== syncH(item.stockQty)) {
-                            only.stockQty = item.stockQty;
-                            only.outOfStock = !!item.outOfStock;
-                        }
-                        return Object.keys(only).length ? pushSharedInventoryFields(item.id, only) : Promise.resolve(true);
-                    }
                     return pushSharedInventoryFields(item.id, diff);
                 };
                 window.saveOrderToCloud = function(o) { return pushFields('orders', o.id, syncDiff('orders', o.id, o)); };
