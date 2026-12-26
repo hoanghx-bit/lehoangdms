@@ -3525,6 +3525,42 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             renderStats();
         }
 
+        /**
+         * Tiền một đơn — nguồn chân lý cho thống kê ngày/tháng.
+         * Đơn vị: nghìn đồng (như toàn app).
+         * CHÊNH LỆCH = DOANH SỐ BÁN (sau CK) − DOANH SỐ NET
+         * Luôn tính lại từ giaBan/giaNet/qty (không tin item.chenhLech lưu sẵn).
+         */
+        function calcOrderMoney(order) {
+            let raw = 0, net = 0;
+            const items = (order && Array.isArray(order.items)) ? order.items : [];
+            items.forEach(item => {
+                if (!item) return;
+                const qty = Number(item.qty);
+                const q = Number.isFinite(qty) ? qty : 0;
+                const giaBan = Number(item.giaBan);
+                const ban = Number.isFinite(giaBan) ? giaBan : 0;
+                const giaNet = Number(item.giaNet);
+                const netU = Number.isFinite(giaNet) ? giaNet : 0;
+                const storedRaw = Number(item.tienHangGoc);
+                const lineRaw = Number.isFinite(storedRaw) ? storedRaw : (ban * q);
+                raw += lineRaw;
+                net += netU * q;
+            });
+            raw = Math.round(raw * 100) / 100;
+            net = Math.round(net * 100) / 100;
+            let discount = Number(order && order.discount);
+            if (!Number.isFinite(discount) || discount === 0) {
+                discount = items.reduce((s, i) => s + (Number(i && i.discount) || 0), 0);
+            }
+            if (!Number.isFinite(discount) || discount < 0) discount = 0;
+            discount = Math.round(discount * 100) / 100;
+            if (discount > raw) discount = raw;
+            const sellPay = Math.round((raw - discount) * 100) / 100;
+            const chenhLech = Math.round((sellPay - net) * 100) / 100;
+            return { raw, net, discount, sellPay, chenhLech };
+        }
+
         function renderCurrentMonthDiff() {
             let monthKey = document.getElementById('month-diff-selector').value;
             if (!monthKey) {
@@ -3539,25 +3575,13 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             let totalNet = 0;
             ordersData.forEach(order => {
                 if (order.date && order.date.startsWith(monthKey)) {
-                    let orderItemDiff = 0;
-                    let orderItemNet = 0;
-                    order.items.forEach(item => {
-                        let lineDiff = item.chenhLech !== undefined 
-                            ? item.chenhLech 
-                            : ((item.giaBan - item.giaNet) * item.qty);
-                        orderItemDiff += lineDiff;
-
-                        let lineNet = (item.giaNet || 0) * item.qty;
-                        orderItemNet += lineNet;
-                    });
-                    let discount = order.discount !== undefined ? order.discount : 0;
-                    if (!discount && order.items) {
-                        discount = order.items.reduce((s, i) => s + (i.discount || 0), 0);
-                    }
-                    totalDiff += (orderItemDiff - discount);
-                    totalNet += orderItemNet;
+                    const m = calcOrderMoney(order);
+                    totalDiff += m.chenhLech;
+                    totalNet += m.net;
                 }
             });
+            totalDiff = Math.round(totalDiff * 100) / 100;
+            totalNet = Math.round(totalNet * 100) / 100;
             document.getElementById('stats-month-total-net').innerText = formatDisplayNum(totalNet) + " đ";
             document.getElementById('stats-month-total-diff').innerText = formatDisplayNum(totalDiff) + " đ";
         }
@@ -3574,33 +3598,32 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             let productSummary = {};
 
             filtered.forEach(order => {
-                let orderRaw = 0, orderItemDiff = 0, orderItemNet = 0;
-                order.items.forEach(item => {
-                    let lineTotal = item.tienHangGoc !== undefined ? item.tienHangGoc : (item.giaBan * item.qty);
-                    let lineDiff = item.chenhLech !== undefined ? item.chenhLech : ((item.giaBan - item.giaNet) * item.qty);
-                    let lineNet = (item.giaNet || 0) * item.qty;
-                    orderRaw += lineTotal;
-                    orderItemDiff += lineDiff;
-                    orderItemNet += lineNet;
+                const m = calcOrderMoney(order);
+                totalDiscount += m.discount;
+                totalSellPay += m.sellPay;
+                totalDiff += m.chenhLech;
+                totalNet += m.net;
 
+                (order.items || []).forEach(item => {
+                    if (!item) return;
                     let key = item.productName;
                     if (!productSummary[key]) {
                         productSummary[key] = { name: item.productName, prodId: item.prodId, qtyThung: 0, qtyLe: 0, leUnit: '' };
                     }
+                    const qty = Number(item.qty) || 0;
                     if (item.unit === 'Thùng' || item.unit === 'T') {
-                        productSummary[key].qtyThung += item.qty;
+                        productSummary[key].qtyThung += qty;
                     } else {
-                        productSummary[key].qtyLe += item.qty;
+                        productSummary[key].qtyLe += qty;
                         if (item.unit && item.unit !== 'Lẻ') productSummary[key].leUnit = item.unit.toLowerCase();
                     }
                 });
-                let discount = order.discount !== undefined ? order.discount : 0;
-                if (!discount && order.items) discount = order.items.reduce((s, i) => s + (i.discount || 0), 0);
-                totalDiscount += discount;
-                totalSellPay += (orderRaw - discount);
-                totalDiff += (orderItemDiff - discount);
-                totalNet += orderItemNet;
             });
+
+            totalSellPay = Math.round(totalSellPay * 100) / 100;
+            totalDiscount = Math.round(totalDiscount * 100) / 100;
+            totalDiff = Math.round(totalDiff * 100) / 100;
+            totalNet = Math.round(totalNet * 100) / 100;
 
             document.getElementById('stats-total-sell').innerText = formatDisplayNum(totalSellPay) + " đ";
             document.getElementById('stats-total-net').innerText = formatDisplayNum(totalNet) + " đ";
@@ -3733,11 +3756,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             let totalNet = 0;
             ordersData.forEach(order => {
                 if (!order.date || !order.date.startsWith(monthKey)) return;
-                order.items.forEach(item => {
-                    totalNet += (item.giaNet || 0) * item.qty;
-                });
+                totalNet += calcOrderMoney(order).net;
             });
-            return totalNet;
+            return Math.round(totalNet * 100) / 100;
         }
 
         function countWorkingDays(fromDate, toDate) {
