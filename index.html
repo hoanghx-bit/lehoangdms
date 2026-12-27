@@ -1588,7 +1588,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 <div class="card">
                     <div class="card-header">
                         <span>Quản Lý Dữ Liệu Kho</span>
-                        <div style="display: flex; gap: 10px;">
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                             <button class="btn btn-warning btn-sm icon-only-btn" id="btn-toggle-inventory-edit" data-perm-write="inventory-stock" onclick="toggleInventoryEditMode()" title="Mở khóa sửa" aria-label="Mở khóa sửa">
                                 <i data-lucide="lock"></i>
                             </button>
@@ -1598,7 +1598,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                                 <i data-lucide="file-up"></i>
                                 <input type="file" id="excel-input" accept=".xlsx, .xls, .csv" style="display: none;" onchange="handleExcelUpload(event)">
                             </label>
+                            <button class="btn btn-primary btn-sm icon-only-btn" id="btn-sync-inventory-cloud" data-perm-write="inventory-stock" onclick="syncInventoryToCloudNow()" title="Đồng bộ kho lên Cloud (sharedInventory)" aria-label="Đồng bộ kho lên Cloud" style="display:none;"><i data-lucide="cloud-upload"></i></button>
                         </div>
+                    </div>
+                    <div id="inventory-sync-status" style="font-size:12px;color:#64748b;padding:6px 14px 8px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <span>Đang tải kho hàng từ Firestore...</span>
                     </div>
                     <div class="table-responsive">
                         <table id="inventory-table">
@@ -2097,7 +2101,6 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                     markPendingDelete('customers', c.id);
                     const res = await window.deleteCustomerFromCloud(c.id, c.docId);
                     if (res === true) clearPendingDelete('customers', c.id);
-                    else if (res === false) clearPendingDelete('customers', c.id);
                 }
                 alert('Đã kiểm tra xong khách hàng.');
             } catch (e) { alert('Không kiểm tra được khách trên cloud. Hãy thử lại khi có mạng.'); }
@@ -2308,9 +2311,12 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
         /** Cộng/trừ tồn (delta theo đơn vị lẻ). Trả về product hoặc null. */
         function applyStockDelta(prodId, deltaLoose, opts) {
-            if (!window.dmsIsAdmin && typeof window.canEditTab === 'function' && !window.canEditTab('inventory')) {
-                console.warn('Không có quyền thay đổi tồn kho dùng chung:', prodId);
-                return null;
+            if (!window.dmsIsAdmin && typeof window.canEditTab === 'function') {
+                const allowed = window.canEditTab('inventory') || window.canEditTab('order') || window.canEditTab('history');
+                if (!allowed) {
+                    console.warn('Không có quyền thay đổi tồn kho dùng chung:', prodId);
+                    return null;
+                }
             }
             const prod = inventoryData.find(p => String(p.id) === String(prodId));
             if (!prod) return null;
@@ -2322,16 +2328,21 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!(opts && opts.skipSave)) {
                 safeSetItem('dms_inventory', JSON.stringify(inventoryData));
                 if (window.pushStockDelta) {
-                    // Cloud từ chối (lỗi quyền/mạng): khôi phục tồn local
+                    // Cloud từ chối (lỗi quyền/mạng): hoàn tác đúng delta vừa cộng/trừ
                     Promise.resolve(window.pushStockDelta(prod.id, d, prod.stockQty)).then(r => {
                         if (r === false) {
                             const p = inventoryData.find(x => String(x.id) === String(prodId));
                             if (!p) return;
-                            p.stockQty = Math.max(0, Math.round((before + d) * 100) / 100);
+                            p.stockQty = Math.max(0, Math.round(((Number(p.stockQty) || 0) - d) * 100) / 100);
                             normalizeProductStock(p);
                             safeSetItem('dms_inventory', JSON.stringify(inventoryData));
                             if (!(opts && opts.skipRender)) { renderInventory(); updateProductSelect(); }
                             console.warn('Cloud từ chối cập nhật tồn — đã hoàn tác local:', prodId);
+                            try {
+                                if (typeof window.reportSyncFailure === 'function') {
+                                    window.reportSyncFailure('cập nhật tồn kho (đã hoàn tác tồn trên máy)', new Error('Không ghi được tồn kho lên Firestore'));
+                                }
+                            } catch (_) {}
                         }
                     }).catch(() => {});
                 } else {
@@ -2590,11 +2601,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (value !== undefined && value !== null && value !== '') return Number(value) || 0;
             return Number(isCase ? prod.banThung : prod.banLe) || 0;
         }
-        function saveUserSellPrice(prodId, banLe, banThung) {
+        function saveUserSellPrice(prodId, banLe, banThung, opts) {
             const id = String(prodId);
             userSellPrices[id] = { banLe: Number(banLe) || 0, banThung: Number(banThung) || 0, updatedAt: Date.now() };
             safeSetItem('dms_user_sell_prices', JSON.stringify(userSellPrices));
-            if (window.saveUserSellPriceToCloud) window.saveUserSellPriceToCloud(id, userSellPrices[id]);
+            if (!(opts && opts.skipCloud) && window.saveUserSellPriceToCloud) window.saveUserSellPriceToCloud(id, userSellPrices[id]);
         }
         let ordersData = sanitizeOrders(safeParse('dms_orders', []));
         let targetsData = safeParse('dms_targets', {});
@@ -2602,6 +2613,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         let editingOrderItems = [];
         let isHistoryEditMode = false;
         let isInventoryEditMode = false;
+        window.__dmsInvStatus = window.__dmsInvStatus || { state: 'loading', count: 0, errorCode: '', errorMsg: '', missingOnCloud: 0 };
 
         function sortInventory() {
             inventoryData.sort((a, b) => {
@@ -2945,13 +2957,45 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             tbody.innerHTML = '';
             const isAdmin = canManageInventoryStock();
             const canSell = canEditSellPrice();
+            const invStatus = window.__dmsInvStatus || { state: 'loading', count: 0, errorCode: '', errorMsg: '', missingOnCloud: 0 };
             // Ẩn/hiện nút admin trên header
             const btnToggle = document.getElementById('btn-toggle-inventory-edit');
             const btnAdd = document.querySelector('#tab-inventory .card-header button[onclick*="openAddProductModal"]');
             const btnImport = document.querySelector('#tab-inventory label.btn-success');
+            const btnSyncCloud = document.getElementById('btn-sync-inventory-cloud');
             if (btnToggle) btnToggle.style.display = isAdmin ? '' : 'none';
             if (btnAdd) btnAdd.style.display = isAdmin ? '' : 'none';
             if (btnImport) btnImport.style.display = isAdmin ? '' : 'none';
+            if (btnSyncCloud) btnSyncCloud.style.display = (isAdmin && (typeof window.syncInventoryToCloudNow === 'function')) ? '' : 'none';
+            const statusEl = document.getElementById('inventory-sync-status');
+            if (statusEl) {
+                if (invStatus.state === 'error') {
+                    const codeTxt = invStatus.errorCode ? ` (${escHtml(invStatus.errorCode)})` : '';
+                    const hint = invStatus.errorCode === 'permission-denied'
+                        ? ' — Kiểm tra Firestore Rules cho phép tài khoản đã duyệt đọc sharedInventory.'
+                        : (invStatus.errorCode === 'unavailable' ? ' — Thiết bị đang offline hoặc mất kết nối Firestore.' : '');
+                    statusEl.style.color = '#b91c1c';
+                    statusEl.innerHTML = `<span>⚠️ Không tải được kho dùng chung${codeTxt}${hint}</span><button class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:11px" onclick="dmsReloadSharedInventory && dmsReloadSharedInventory()">Thử tải lại</button>`;
+                } else if (invStatus.state === 'loading' && inventoryData.length === 0) {
+                    statusEl.style.color = '#64748b';
+                    statusEl.innerHTML = `<span>⏳ Đang tải kho hàng dùng chung từ Firestore...</span>`;
+                } else if (invStatus.state === 'empty' && inventoryData.length === 0) {
+                    statusEl.style.color = '#b45309';
+                    const extra = isAdmin
+                        ? 'Hãy nhập Excel, thêm sản phẩm mới hoặc bấm nút đồng bộ kho lên Cloud.'
+                        : 'Tài khoản Admin cần đăng nhập để đồng bộ kho local lên sharedInventory hoặc nhập Excel.';
+                    statusEl.innerHTML = `<span>⚠️ Kho dùng chung (sharedInventory) trên Firestore hiện trống (0 sản phẩm). ${extra}</span><button class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:11px" onclick="dmsReloadSharedInventory && dmsReloadSharedInventory()">Tải lại</button>`;
+                } else if (invStatus.missingOnCloud > 0 && isAdmin) {
+                    statusEl.style.color = '#b45309';
+                    statusEl.innerHTML = `<span>⚠️ Có ${invStatus.missingOnCloud} sản phẩm trên máy Admin chưa có trên kho dùng chung (sharedInventory). Bấm nút ☁️ để đồng bộ ngay.</span>`;
+                } else if (invStatus.state === 'offline') {
+                    statusEl.style.color = '#64748b';
+                    statusEl.innerHTML = `<span>📴 Đang hiển thị dữ liệu kho lưu trên máy (${inventoryData.length} SP) — chờ kết nối Firestore...</span>`;
+                } else {
+                    statusEl.style.color = '#15803d';
+                    statusEl.innerHTML = `<span>☁️ Kho dùng chung đã kết nối · ${inventoryData.length} sản phẩm</span>`;
+                }
+            }
             const invTable = document.getElementById('inventory-table');
             if (invTable) {
                 if (isAdmin) {
@@ -2981,7 +3025,17 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 }
             }
             if (inventoryData.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color: var(--text-muted); padding: 30px;">Kho trống${isAdmin ? '. Vui lòng upload file Excel hoặc thêm mới.' : ' (kho dùng chung toàn hệ thống).'}.</td></tr>`;
+                let emptyMsg = `Kho trống${isAdmin ? '. Vui lòng upload file Excel hoặc thêm mới.' : ' (kho dùng chung toàn hệ thống).'}`;
+                if (invStatus.state === 'loading') {
+                    emptyMsg = 'Đang tải dữ liệu kho dùng chung từ Firestore...';
+                } else if (invStatus.state === 'error') {
+                    emptyMsg = `Không tải được kho hàng dùng chung${invStatus.errorCode ? ' (' + escHtml(invStatus.errorCode) + ')' : ''}. Vui lòng kiểm tra kết nối mạng hoặc Firestore Rules cho sharedInventory.`;
+                } else if (invStatus.state === 'empty') {
+                    emptyMsg = isAdmin
+                        ? 'Kho dùng chung (sharedInventory) đang trống. Hãy nhập Excel, thêm sản phẩm hoặc bấm nút Đồng bộ kho lên Cloud.'
+                        : 'Kho dùng chung (sharedInventory) trên hệ thống hiện chưa có sản phẩm nào. Vui lòng báo quản trị viên mở tab Kho hàng để đồng bộ kho lên Cloud.';
+                }
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color: var(--text-muted); padding: 30px;">${emptyMsg}</td></tr>`;
                 return;
             }
             inventoryData.forEach((item, index) => {
@@ -3630,17 +3684,26 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color: var(--text-muted);">Đơn hàng trống sản phẩm.</td></tr>`;
                 return;
             }
+            const stdUnits = new Set(['Thùng', 'T', 'Hộp', 'Gói', 'Dây']);
             editingOrderItems.forEach((item, idx) => {
+                const rawUnit = String(item.unit || 'Thùng');
+                const customUnitOpt = (!stdUnits.has(rawUnit) && rawUnit !== 'Lẻ')
+                    ? `<option value="${escHtml(rawUnit)}" selected>${escHtml(rawUnit)}</option>`
+                    : '';
+                const leSelected = rawUnit === 'Lẻ' ? 'selected' : '';
+                const thungSelected = (rawUnit === 'Thùng' || rawUnit === 'T') ? 'selected' : '';
                 tbody.innerHTML += `
                     <tr>
                         <td><strong>${escHtml(item.productName)}</strong></td>
                         <td><input type="number" class="form-control" value="${item.qty}" min="0.1" step="any" onchange="updateEditItem(${idx}, 'qty', this.value)"></td>
                         <td>
                             <select class="form-control" onchange="updateEditItem(${idx}, 'unit', this.value)">
-                                <option value="Thùng" ${item.unit === 'Thùng' || item.unit === 'T' ? 'selected' : ''}>Thùng</option>
-                                <option value="Hộp" ${item.unit === 'Hộp' ? 'selected' : ''}>Hộp</option>
-                                <option value="Gói" ${item.unit === 'Gói' ? 'selected' : ''}>Gói</option>
-                                <option value="Dây" ${item.unit === 'Dây' ? 'selected' : ''}>Dây</option>
+                                ${customUnitOpt}
+                                <option value="Lẻ" ${leSelected}>Lẻ</option>
+                                <option value="Thùng" ${thungSelected}>Thùng</option>
+                                <option value="Hộp" ${rawUnit === 'Hộp' ? 'selected' : ''}>Hộp</option>
+                                <option value="Gói" ${rawUnit === 'Gói' ? 'selected' : ''}>Gói</option>
+                                <option value="Dây" ${rawUnit === 'Dây' ? 'selected' : ''}>Dây</option>
                             </select>
                         </td>
                         <td>
@@ -4166,6 +4229,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         function promptEditStatsName(btnEl) {
+            if (typeof window.canEditTab === 'function' && !window.canEditTab('stats')) {
+                isStatsEdit = false;
+                renderStats();
+                return alert('Tài khoản của bạn không có quyền chỉnh sửa thống kê.');
+            }
             if(!isStatsEdit) return;
             const span = btnEl.parentElement.querySelector('.stats-name-text');
             const newName = prompt("Nhập tên mới hoặc ghi chú:", span.innerText);
@@ -4517,19 +4585,24 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
             const name = document.getElementById('cust-name').value.trim();
             if (!name) return alert('Vui lòng nhập tên khách hàng/cửa hàng.');
+            const rawDay = document.getElementById('cust-day').value;
+            const parsedDay = rawDay === '' ? null : Number(rawDay);
+            if (parsedDay !== null && (!Number.isInteger(parsedDay) || parsedDay < 0 || parsedDay > 6)) {
+                return alert('Ngày tuyến không hợp lệ. Vui lòng chọn từ Thứ 2 đến Chủ nhật hoặc để trống.');
+            }
             const editId=document.getElementById('cust-edit-id').value;
             let customer;
             if(editId) {
-                customer=customersData.find(c=>String(customerIdOf(c))===String(editId));
+                customer=customersData.find(c=>String(customerIdOf(c))===String(editId) || String(c._firestoreDocId || '')===String(editId));
                 if(!customer) return alert('Khách hàng không còn tồn tại. Vui lòng tải lại danh sách.');
                 Object.assign(customer,{
                     name,
                     address:document.getElementById('cust-address').value.trim(),
-                    day:Number(document.getElementById('cust-day').value),
+                    day:parsedDay,
                     phone:document.getElementById('cust-phone').value.trim()
                 });
             } else {
-                customer = {id:newId(), name, address:document.getElementById('cust-address').value.trim(), day:Number(document.getElementById('cust-day').value), phone:document.getElementById('cust-phone').value.trim(), lat:null, lon:null};
+                customer = {id:newId(), name, address:document.getElementById('cust-address').value.trim(), day:parsedDay, phone:document.getElementById('cust-phone').value.trim(), lat:null, lon:null};
                 customersData.push(customer);
             }
             safeSetItem('dms_customers', JSON.stringify(customersData));
@@ -4890,13 +4963,27 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 return alert('Tài khoản của bạn không có quyền lên đơn hàng. Liên hệ quản trị viên.');
             }
             const c=customersData.find(x=>String(x.id)===String(id) || String(customerIdOf(x))===String(id)); if(!c)return;
+            const custInput = document.getElementById('order-customer');
+            const hasOtherCustomerItems = tempItems.length > 0 && !sameName(tempItems[0].customer, c.name);
+            if (hasOtherCustomerItems) {
+                const prevName = tempItems[0].customer || (custInput ? custInput.value.trim() : '');
+                const okTransfer = confirm(`Đơn tạm đang có sản phẩm của khách "${prevName}". Bạn có muốn chuyển các sản phẩm này sang đơn của khách "${c.name}" không?`);
+                if (!okTransfer) {
+                    switchTab('tab-order',document.querySelector('.nav-item[onclick*="tab-order"]'));
+                    const form=document.getElementById('order-entry-form-card');
+                    if(form) { form.style.display='block'; form.scrollIntoView({behavior:'smooth',block:'start'}); }
+                    return;
+                }
+                tempItems.forEach(it => { it.customer = c.name; });
+                renderTempOrder();
+            }
             currentVisitCustomerId = customerIdOf(c) ?? id;
             switchTab('tab-order',document.querySelector('.nav-item[onclick*="tab-order"]'));
             const form=document.getElementById('order-entry-form-card');
             const tempCard=document.getElementById('temp-order-card');
             if(form) form.style.display='block';
             if(tempCard) tempCard.style.display='block';
-            document.getElementById('order-customer').value=c.name;
+            if(custInput) custInput.value=c.name;
             const custIdEl=document.getElementById('order-customer-id');
             if(custIdEl) custIdEl.value=String(currentVisitCustomerId ?? '');
             if(form) form.scrollIntoView({behavior:'smooth',block:'start'});
@@ -5393,7 +5480,7 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
     }
     if(k.userSellPrices.allowed && k.userSellPrices.rows.length){
       k.userSellPrices.rows.forEach(p => {
-        if (typeof saveUserSellPrice === 'function') saveUserSellPrice(p.productId, p.banLe, p.banThung);
+        if (typeof saveUserSellPrice === 'function') saveUserSellPrice(p.productId, p.banLe, p.banThung, { skipCloud: true });
       });
     }
     if(k.orders.allowed && k.orders.rows.length){
@@ -5500,6 +5587,8 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
       localStorage.removeItem('dms_auth_user');
       localStorage.removeItem('dms_auth_name');
       localStorage.removeItem('dms_auth_uid');
+      sessionStorage.removeItem('dms_uid_reload');
+      sessionStorage.removeItem('dms_uid_reload_ts');
       Object.keys(localStorage).filter(k => k.startsWith('dms_perms_')).forEach(k => localStorage.removeItem(k));
     } catch(e){}
     location.reload();
@@ -5579,21 +5668,27 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
         setMsg('accessRequests trống');
         return;
       }
+      const currentAdminUid = (window.dmsAuthApi && window.dmsAuthApi.auth && window.dmsAuthApi.auth.currentUser && window.dmsAuthApi.auth.currentUser.uid) || '';
+      const ADMIN_EMAIL_LC = 'hoanghx@gmail.com';
       out.innerHTML = '';
       usersCache.forEach(function(u){
+        const isSelfAdmin = (currentAdminUid && String(u.uid) === String(currentAdminUid))
+          || String(u.email || '').toLowerCase() === ADMIN_EMAIL_LC;
         const row = document.createElement('div');
         row.className = 'user-row';
         const meta = document.createElement('div');
         meta.className = 'user-meta';
-        meta.innerHTML = '<strong>' + escapeHtml(u.name || u.email || u.uid) + '</strong>'
+        meta.innerHTML = '<strong>' + escapeHtml(u.name || u.email || u.uid) + (isSelfAdmin ? ' (Bạn - Admin)' : '') + '</strong>'
           + '<span>' + escapeHtml(u.email || '') + ' · UID: ' + escapeHtml(String(u.uid || '').slice(0, 12)) + '…</span> '
           + badge(u.status, u.disabled);
         const acts = document.createElement('div');
         acts.className = 'user-actions';
         acts.appendChild(btn('Chi tiết / Phân quyền', 'btn btn-primary btn-sm', function(){ openUserAdminDetail(u.uid); }));
         acts.appendChild(btn('Gửi email đặt lại MK', 'btn btn-secondary btn-sm', function(){ adminResetPassword(u.email); }));
-        acts.appendChild(btn(u.disabled ? 'Mở lại' : 'Khóa tài khoản', u.disabled ? 'btn btn-success btn-sm' : 'btn btn-secondary btn-sm', function(){ toggleUserDisabled(u); }));
-        acts.appendChild(btn('Xóa quyền', 'btn btn-danger btn-sm', function(){ deleteUserAccess(u); }));
+        if (!isSelfAdmin) {
+          acts.appendChild(btn(u.disabled ? 'Mở lại' : 'Khóa tài khoản', u.disabled ? 'btn btn-success btn-sm' : 'btn btn-secondary btn-sm', function(){ toggleUserDisabled(u); }));
+          acts.appendChild(btn('Xóa quyền', 'btn btn-danger btn-sm', function(){ deleteUserAccess(u); }));
+        }
         row.appendChild(meta);
         row.appendChild(acts);
         out.appendChild(row);
@@ -5715,7 +5810,14 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
     }
   };
 
+  function isSelfAdminUser(u){
+    if(!u) return false;
+    const curUid = (window.dmsAuthApi && window.dmsAuthApi.auth && window.dmsAuthApi.auth.currentUser && window.dmsAuthApi.auth.currentUser.uid) || '';
+    return (!!curUid && String(u.uid) === String(curUid)) || String(u.email || '').toLowerCase() === 'hoanghx@gmail.com';
+  }
+
   window.toggleUserDisabled = async function(u){
+    if(isSelfAdminUser(u)) return setMsg('Không thể tự khóa tài khoản quản trị viên đang đăng nhập.');
     const disable = !u.disabled;
     const msg = disable
       ? ('Khóa tài khoản ' + (u.email || u.uid) + '? User sẽ không đăng nhập được.')
@@ -5733,6 +5835,7 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
   };
 
   window.deleteUserAccess = async function(u){
+    if(isSelfAdminUser(u)) return setMsg('Không thể tự xóa quyền truy cập của quản trị viên đang đăng nhập.');
     if(!confirm('Xóa quyền truy cập của ' + (u.email || u.uid) + '?\nTài khoản Auth vẫn còn trên Firebase (cần Console/Admin SDK để xóa hẳn), nhưng user sẽ bị đăng xuất và không vào được app.')) return;
     try{
       if(!window.dmsAuthApi || !window.dmsAuthApi.deleteUserAccess) throw new Error('API chưa sẵn sàng');
@@ -5803,6 +5906,21 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
     }
     const holEdit = document.getElementById('hol-edit');
     if (holEdit) holEdit.style.display = window.dmsIsAdmin ? '' : 'none';
+    if (!window.dmsIsAdmin && !window.canEditTab('stats')) {
+      if (typeof isStatsEdit !== 'undefined' && isStatsEdit) {
+        isStatsEdit = false;
+        const statsBody = document.getElementById('stats-table-body');
+        if (statsBody) statsBody.classList.remove('stats-edit-mode');
+        const statsBtn = document.getElementById('btn-stats-edit');
+        if (statsBtn) {
+          statsBtn.innerHTML = '<i data-lucide="lock"></i>';
+          statsBtn.title = 'Mở khóa sửa';
+          statsBtn.classList.remove('btn-secondary');
+          statsBtn.classList.add('btn-warning');
+          if (typeof safeCreateIcons === 'function') safeCreateIcons();
+        }
+      }
+    }
   };
 
   document.addEventListener('DOMContentLoaded', function(){
@@ -5863,6 +5981,8 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                 localStorage.removeItem('dms_auth_user');
                 localStorage.removeItem('dms_auth_name');
                 localStorage.removeItem('dms_auth_uid');
+                sessionStorage.removeItem('dms_uid_reload');
+                sessionStorage.removeItem('dms_uid_reload_ts');
                 Object.keys(localStorage).filter(k => k.startsWith('dms_perms_')).forEach(k => localStorage.removeItem(k));
             } catch (_) {}
         }
@@ -5894,6 +6014,7 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                         const u = auth.currentUser;
                         localStorage.setItem('dms_auth_uid', u.uid); localStorage.setItem('dms_auth_user', u.email || '1');
                         sessionStorage.setItem('dms_uid_reload', u.uid);
+                        sessionStorage.setItem('dms_uid_reload_ts', String(Date.now()));
                     } catch (_) {}
                     location.reload();
                 } catch (ex) {
@@ -5939,17 +6060,19 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                               permissions:{ order:true, dashboard:true, inventory:true, history:true, stats:true, customers:true }
                             });
                         } catch (fsErr) {
-                            // Rollback tài khoản Auth vừa tạo để không để lại user mồ côi không có accessRequest
-                            let rolledBack = false;
+                            // Rollback độc lập cả accessRequest và tài khoản Auth để không để lại user mồ côi
+                            let reqDeleted = false;
+                            let authDeleted = false;
                             try {
                                 await deleteDoc(doc(secDb, 'accessRequests', createdUser.uid));
+                                reqDeleted = true;
+                            } catch (_) {}
+                            try {
                                 await createdUser.delete();
-                                rolledBack = true;
-                            } catch (_) {
-                                try { await createdUser.delete(); rolledBack = true; } catch (_) {}
-                            }
-                            if (!rolledBack) {
-                                const orphanErr = new Error('Đã tạo tài khoản Auth nhưng không ghi được yêu cầu duyệt (' + (fsErr && (fsErr.code || fsErr.message) || 'lỗi Firestore') + '). Hãy báo quản trị viên kiểm tra email ' + em + ' trên Firebase Console.');
+                                authDeleted = true;
+                            } catch (_) {}
+                            if (!authDeleted) {
+                                const orphanErr = new Error('Đã tạo tài khoản Auth nhưng không ghi được yêu cầu duyệt (' + (fsErr && (fsErr.code || fsErr.message) || 'lỗi Firestore') + ')' + (reqDeleted ? ' (đã dọn accessRequest).' : ' và chưa dọn được accessRequest.') + ' Hãy báo quản trị viên kiểm tra email ' + em + ' trên Firebase Console.');
                                 orphanErr.code = fsErr && fsErr.code;
                                 throw orphanErr;
                             }
@@ -5963,8 +6086,11 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                     const cachedUid = localStorage.getItem('dms_auth_uid');
                     if (authUser && cachedUid !== authUser.uid) {
                         localStorage.setItem('dms_auth_uid', authUser.uid);
-                        if (sessionStorage.getItem('dms_uid_reload') !== authUser.uid) {
+                        const lastReloadUid = sessionStorage.getItem('dms_uid_reload');
+                        const lastReloadTs = Number(sessionStorage.getItem('dms_uid_reload_ts') || 0);
+                        if (lastReloadUid !== authUser.uid || (Date.now() - lastReloadTs > 5000)) {
                             sessionStorage.setItem('dms_uid_reload', authUser.uid);
+                            sessionStorage.setItem('dms_uid_reload_ts', String(Date.now()));
                             location.reload(); return;
                         }
                     }
@@ -6035,9 +6161,14 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                     setUserDisabled: async (uid, disabled) => {
                       const patch = { disabled: !!disabled, reviewedAt: Date.now(), reviewedBy: auth.currentUser?.email || ADMIN_EMAIL };
                       const cur = await getDoc(doc(accessDb, 'accessRequests', uid));
-                      const curStatus = cur.exists() ? ((cur.data() || {}).status || 'pending') : 'pending';
+                      const curData = cur.exists() ? (cur.data() || {}) : {};
+                      const curStatus = curData.status || 'pending';
                       if (disabled) {
                         patch.status = 'rejected';
+                      } else if (curStatus === 'revoked' || curData.deletedAt) {
+                        // Mở lại tài khoản đã bị xóa quyền (revoked): xóa dấu deletedAt và khôi phục approved
+                        patch.status = 'approved';
+                        patch.deletedAt = null;
                       } else if (curStatus === 'approved' || curStatus === 'rejected') {
                         // Chỉ khôi phục trạng thái đã duyệt/từ chối; không tự động duyệt user đang pending!
                         patch.status = 'approved';
@@ -6320,56 +6451,144 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                 safeSetItem('dms_stock_queue', '[]');
                 queued.forEach(a => { if (Array.isArray(a) && a[0] != null) window.pushStockDelta(a[0], a[1]); });
                 const softDeleteSharedInventory = window.softDeleteSharedInventory;
-                
-                // Admin: nếu sharedInventory trống mà máy còn kho local → đẩy lên kho chung một lần
-                if (isAdmin && inventoryData.length) {
-                    getDocs(invColRef()).then(snap => {
-                        if (!snap.empty) return;
-                        console.info('Seed sharedInventory từ dữ liệu local admin…');
-                        inventoryData.forEach(item => {
-                            const clean = JSON.parse(JSON.stringify(item));
-                            normalizeProductStock(clean);
-                            pushSharedInventoryFields(clean.id, clean);
-                        });
-                    }).catch(e => console.warn('Không seed sharedInventory:', e));
+                function buildFullInvDoc(item) {
+                    const clean = JSON.parse(JSON.stringify(item || {}));
+                    normalizeProductStock(clean);
+                    return clean;
                 }
-
-                onSnapshot(invColRef(), listenOpts, (snapshot) => {
+                function seedMissingInventoryToCloud(cloudDocs) {
+                    if (!window.dmsIsAdmin || !inventoryData.length) {
+                        if (window.__dmsInvStatus) window.__dmsInvStatus.missingOnCloud = 0;
+                        return 0;
+                    }
+                    const activeCloudIds = new Set(
+                        (Array.isArray(cloudDocs) ? cloudDocs : [])
+                            .filter(p => p && !p.deleted && p.id !== undefined && p.id !== null)
+                            .map(p => String(p.id))
+                    );
+                    const missing = inventoryData.filter(item =>
+                        item && item.id !== undefined && item.id !== null && item.name && !activeCloudIds.has(String(item.id))
+                    );
+                    if (window.__dmsInvStatus) window.__dmsInvStatus.missingOnCloud = missing.length;
+                    if (missing.length) {
+                        console.info('Seed sharedInventory từ dữ liệu local admin:', missing.length, 'sản phẩm…');
+                        missing.forEach(item => {
+                            pushSharedInventoryFields(item.id, buildFullInvDoc(item));
+                        });
+                    }
+                    return missing.length;
+                }
+                function applyInvSnapshot(snapshot) {
+                    const fromCache = snapshot.metadata.fromCache;
+                    if (fromCache && snapshot.empty) {
+                        const prevState = window.__dmsInvStatus ? window.__dmsInvStatus.state : '';
+                        window.__dmsInvStatus = { state: inventoryData.length ? 'offline' : 'loading', count: inventoryData.length, errorCode: '', errorMsg: '', missingOnCloud: 0 };
+                        if (prevState !== window.__dmsInvStatus.state) renderInventory();
+                        return;
+                    }
+                    const cloud = [], pw = new Set(), oversold = {};
+                    snapshot.forEach(d => {
+                        const x = d.data() || {};
+                        if (!x.id) x.id = d.id;
+                        if (!x.deleted && Number(x.stockQty) < 0) oversold[String(x.id)] = -Number(x.stockQty);
+                        cloud.push(x);
+                        if (d.metadata.hasPendingWrites) pw.add(String(x.id));
+                    });
+                    const activeCloudIds = new Set(cloud.filter(p => !p.deleted && p.id !== undefined && p.id !== null).map(p => String(p.id)));
+                    const r = mergeCloudCollection('inventory', inventoryData, cloud, fromCache, pw);
+                    // Chỉ admin mới upload meta/tồn lên sharedInventory; giá bán cá nhân của user đi qua productPrices
+                    if (window.dmsIsAdmin) {
+                        if (!fromCache) {
+                            seedMissingInventoryToCloud(cloud);
+                        }
+                        r.toUpload.forEach(u => {
+                            const missingOnServer = !fromCache && !activeCloudIds.has(String(u.id));
+                            const push = (u.push && Object.keys(u.push).length)
+                                ? u.push
+                                : (missingOnServer ? buildFullInvDoc(u.doc) : syncDiff('inventory', u.id, u.doc));
+                            if (push && Object.keys(push).length) pushSharedInventoryFields(u.id, push);
+                        });
+                        r.toDelete.forEach(id => softDeleteSharedInventory(id));
+                    }
+                    // User thường luôn lấy danh mục & tồn kho chuẩn từ sharedInventory, không ghi đè giá bán cá nhân từ sharedInventory
+                    const source = window.dmsIsAdmin ? r.merged : cloud.filter(p => !p.deleted);
+                    const merged = sanitizeInventory(source.filter(p => p.name)).map(p => {
+                        normalizeProductStock(p);
+                        return p;
+                    });
+                    const before = JSON.stringify(inventoryData);
+                    const oversoldChanged = JSON.stringify(oversold) !== JSON.stringify(window.dmsOversold || {});
+                    const prevStatusKey = JSON.stringify(window.__dmsInvStatus || {});
+                    const nextMissing = window.__dmsInvStatus ? (window.__dmsInvStatus.missingOnCloud || 0) : 0;
+                    const nextState = fromCache
+                        ? (merged.length ? 'offline' : 'loading')
+                        : (merged.length === 0 ? 'empty' : 'ok');
+                    window.dmsOversold = oversold;
+                    inventoryData = merged; sortInventory();
+                    window.__dmsInvStatus = { state: nextState, count: inventoryData.length, errorCode: '', errorMsg: '', missingOnCloud: nextMissing };
+                    const invChanged = JSON.stringify(inventoryData) !== before;
+                    const statusChanged = JSON.stringify(window.__dmsInvStatus) !== prevStatusKey;
+                    if (invChanged) applyLocal('dms_inventory', JSON.stringify(inventoryData));
+                    if (invChanged || oversoldChanged || statusChanged) {
+                        renderInventory(); updateProductSelect();
+                    }
+                }
+                window.dmsReloadSharedInventory = async function() {
+                    window.__dmsInvStatus = { state: 'loading', count: inventoryData.length, errorCode: '', errorMsg: '', missingOnCloud: 0 };
+                    renderInventory();
                     try {
-                        const fromCache = snapshot.metadata.fromCache;
-                        if (fromCache && snapshot.empty) return;
-                        const cloud = [], pw = new Set(), oversold = {};
-                        snapshot.forEach(d => {
-                            const x = d.data() || {};
-                            if (!x.id) x.id = d.id;
-                            if (!x.deleted && Number(x.stockQty) < 0) oversold[String(x.id)] = -Number(x.stockQty);
-                            cloud.push(x);
-                            if (d.metadata.hasPendingWrites) pw.add(String(x.id));
-                        });
-                        const r = mergeCloudCollection('inventory', inventoryData, cloud, fromCache, pw);
-                        // Chỉ admin mới upload meta/tồn lên sharedInventory; giá bán cá nhân của user đi qua productPrices
-                        if (window.dmsIsAdmin) {
-                            r.toUpload.forEach(u => {
-                                const push = u.push || syncDiff('inventory', u.id, u.doc);
-                                if (push && Object.keys(push).length) pushSharedInventoryFields(u.id, push);
-                            });
-                            r.toDelete.forEach(id => softDeleteSharedInventory(id));
+                        let snap;
+                        try {
+                            snap = typeof getDocsFromServer === 'function' ? await getDocsFromServer(invColRef()) : await getDocs(invColRef());
+                        } catch (err) {
+                            if (err && err.code === 'unavailable') snap = await getDocs(invColRef());
+                            else throw err;
                         }
-                        // User thường luôn lấy danh mục & tồn kho chuẩn từ sharedInventory, không ghi đè giá bán cá nhân từ sharedInventory
-                        const source = window.dmsIsAdmin ? r.merged : cloud.filter(p => !p.deleted);
-                        const merged = sanitizeInventory(source.filter(p => p.name)).map(p => {
-                            normalizeProductStock(p);
-                            return p;
-                        });
-                        const before = JSON.stringify(inventoryData), oversoldChanged = JSON.stringify(oversold) !== JSON.stringify(window.dmsOversold || {});
-                        window.dmsOversold = oversold;
-                        inventoryData = merged; sortInventory();
-                        if (oversoldChanged || JSON.stringify(inventoryData) !== before) {
-                            applyLocal('dms_inventory', JSON.stringify(inventoryData));
-                            renderInventory(); updateProductSelect();
-                        }
-                    } catch (e) { console.error("Lỗi đồng bộ kho:", e); }
-                }, (error) => console.warn("Firestore offline mode active"));
+                        applyInvSnapshot(snap);
+                    } catch (error) {
+                        console.error('Không tải lại được sharedInventory:', error);
+                        window.__dmsInvStatus = {
+                            state: 'error',
+                            count: inventoryData.length,
+                            errorCode: String((error && error.code) || (error && error.message) || 'unknown'),
+                            errorMsg: String((error && error.message) || ''),
+                            missingOnCloud: 0
+                        };
+                        renderInventory();
+                    }
+                };
+                window.syncInventoryToCloudNow = async function() {
+                    if (!window.dmsIsAdmin) return alert('Chỉ quản trị viên mới có quyền đồng bộ kho dùng chung lên Cloud.');
+                    if (!inventoryData.length) return alert('Kho trên máy đang trống, không có sản phẩm để đồng bộ lên sharedInventory.');
+                    const statusEl = document.getElementById('inventory-sync-status');
+                    if (statusEl) { statusEl.style.color = '#2563eb'; statusEl.textContent = 'Đang đồng bộ ' + inventoryData.length + ' sản phẩm lên sharedInventory...'; }
+                    let okCount = 0, failCount = 0;
+                    for (const item of inventoryData) {
+                        if (!item || item.id === undefined || item.id === null || !item.name) continue;
+                        const r = await pushSharedInventoryFields(item.id, buildFullInvDoc(item));
+                        if (r === true || r === 'pending') okCount++; else failCount++;
+                    }
+                    if (window.__dmsInvStatus) window.__dmsInvStatus.missingOnCloud = failCount;
+                    renderInventory();
+                    if (failCount > 0) {
+                        alert(`Đã gửi ${okCount} sản phẩm, thất bại ${failCount} sản phẩm. Hãy kiểm tra Firestore Rules cho sharedInventory và kết nối mạng.`);
+                    } else {
+                        alert(`Đã đồng bộ thành công ${okCount} sản phẩm lên kho dùng chung (sharedInventory).`);
+                    }
+                };
+                try { renderInventory(); } catch (_) {}
+
+                onSnapshot(invColRef(), listenOpts, applyInvSnapshot, (error) => {
+                    console.error("Lỗi đồng bộ kho dùng chung (sharedInventory):", error);
+                    window.__dmsInvStatus = {
+                        state: 'error',
+                        count: inventoryData.length,
+                        errorCode: String((error && error.code) || (error && error.message) || 'unknown'),
+                        errorMsg: String((error && error.message) || ''),
+                        missingOnCloud: 0
+                    };
+                    renderInventory();
+                });
 
                 // Giá bán riêng đồng bộ theo UID trong users/{uid}/productPrices.
                 // Không ghi các trường này vào sharedInventory nên không ảnh hưởng tài khoản khác.
@@ -6620,7 +6839,7 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
                             next[key] = { khoan: docm.khoan || 0, dmsInput: docm.dmsInput || 0, targetLevel: [80, 100, 115].includes(lv) ? lv : 100 };
                             if (!fromCache && !d.metadata.hasPendingWrites) syncCommit('targets', key, c);
                         });
-                        if (!fromCache) {
+                        if (!fromCache && (window.dmsIsAdmin || (typeof window.canEditTab === 'function' && window.canEditTab('dashboard')))) {
                             const onCloud = new Set(); snapshot.forEach(d => onCloud.add(String(d.data().month || d.id)));
                             Object.entries(targetsData).forEach(([m, t]) => { if (!onCloud.has(m)) pushFields('targets', m, { month: m, ...t }); });
                         }
