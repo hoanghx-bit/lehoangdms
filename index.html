@@ -1933,7 +1933,14 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
         };
 
-        const holidaySettings = ['2026-09-02', '2026-09-03'];
+        // Ngày lễ VN 2026 (không tính CN — getHolidaysInRange đã loại CN). Cập nhật mỗi năm.
+        const holidaySettings = [
+            '2026-01-01', // Tết Dương lịch
+            '2026-02-14','2026-02-15','2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20', // Tết Nguyên đán
+            '2026-04-30', // Giải phóng
+            '2026-05-01', // Quốc tế Lao động
+            '2026-09-02','2026-09-03' // Quốc khánh
+        ];
 
         function getActualWorkingDays(currentCalculatedDays, holidaysArray) {
             if (!currentCalculatedDays || currentCalculatedDays <= 0) return 0;
@@ -2059,8 +2066,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             let l = Number(le) || 0;
             if (!Number.isFinite(t) || t < 0) t = 0;
             if (!Number.isFinite(l) || l < 0) l = 0;
-            // Làm tròn thùng về bội số 0.5 gần nhất (xuống nếu lệch quá nhỏ)
-            
+            // Làm tròn thùng về bội số 0.5 gần nhất (0, 0.5, 1, 1.5…)
+            t = Math.round(t * 2) / 2;
             const q = Number(qct) || 0;
             const total = (q > 0 ? t * q : 0) + l;
             return Math.round(Math.max(0, total) * 100) / 100;
@@ -2112,8 +2119,32 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!(opts && opts.skipSave)) {
                 safeSetItem('dms_inventory', JSON.stringify(inventoryData));
                 const d = Number(deltaLoose) || 0;
-                if (window.pushStockDelta) window.pushStockDelta(prod.id, d, prod.stockQty);
-                else (window.__dmsStockQueue = window.__dmsStockQueue || []).push([prod.id, d, prod.stockQty]);
+                if (window.pushStockDelta) {
+                    // Cloud từ chối (không đủ hàng): khôi phục tồn local — tránh lệch khi race multi-user
+                    Promise.resolve(window.pushStockDelta(prod.id, d, prod.stockQty)).then(r => {
+                        if (r === false && d < 0) {
+                            const p = inventoryData.find(x => String(x.id) === String(prodId));
+                            if (!p) return;
+                            p.stockQty = before;
+                            normalizeProductStock(p);
+                            safeSetItem('dms_inventory', JSON.stringify(inventoryData));
+                            if (!(opts && opts.skipRender)) { renderInventory(); updateProductSelect(); }
+                            console.warn('Cloud từ chối trừ tồn — đã khôi phục local:', prodId, '→', before);
+                        }
+                    }).catch(e => {
+                        if (e && (e.code === 'INSUFFICIENT_STOCK' || String(e.message || '').includes('INSUFFICIENT_STOCK'))) {
+                            const p = inventoryData.find(x => String(x.id) === String(prodId));
+                            if (!p) return;
+                            p.stockQty = before;
+                            normalizeProductStock(p);
+                            safeSetItem('dms_inventory', JSON.stringify(inventoryData));
+                            if (!(opts && opts.skipRender)) { renderInventory(); updateProductSelect(); }
+                            console.warn('INSUFFICIENT_STOCK — rollback local:', prodId);
+                        }
+                    });
+                } else {
+                    (window.__dmsStockQueue = window.__dmsStockQueue || []).push([prod.id, d, prod.stockQty]);
+                }
             }
             return prod;
         }
@@ -2921,7 +2952,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function renderTempOrder() {
             const tbody = document.getElementById('temp-order-table');
             tbody.innerHTML = '';
-            let totalRaw = 0, totalDiff = 0;
+            let totalRaw = 0, totalNet = 0;
             const discount = parseVnNum(document.getElementById('temp-order-discount').value);
             if (tempItems.length === 0) {
                 tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 25px;">Chưa có sản phẩm nào trong đơn tạm</td></tr>`;
@@ -2932,7 +2963,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }
             tempItems.forEach((item, index) => {
                 totalRaw += item.tienHangGoc;
-                totalDiff += item.chenhLech;
+                totalNet += (Number(item.giaNet) || 0) * (Number(item.qty) || 0);
                 tbody.innerHTML += `
                     <tr>
                         <td><strong>${escHtml(item.productName)}</strong> ${item.color ? `<small style="color:var(--text-muted);">(${escHtml(item.color)})</small>` : ''}</td>
@@ -2944,9 +2975,12 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         <td><button class="btn btn-danger btn-sm" onclick="removeTempItem(${index})"><i data-lucide="x"></i> Xóa</button></td>
                     </tr>`;
             });
+            // CHÊNH LỆCH = (raw − CK) − net (khớp calcOrderMoney)
+            const pay = totalRaw - discount;
+            const totalDiff = Math.round((pay - totalNet) * 100) / 100;
             document.getElementById('temp-total-raw').innerText = `${formatDisplayNum(totalRaw)} đ`;
-            document.getElementById('temp-total-pay').innerText = `${formatDisplayNum(totalRaw - discount)} đ`;
-            document.getElementById('temp-total-diff').innerText = `${formatDisplayNum(totalDiff - discount)} đ`;
+            document.getElementById('temp-total-pay').innerText = `${formatDisplayNum(pay)} đ`;
+            document.getElementById('temp-total-diff').innerText = `${formatDisplayNum(totalDiff)} đ`;
             safeCreateIcons();
         }
 
@@ -2961,8 +2995,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const discount = parseVnNum(document.getElementById('temp-order-discount').value);
             const orderNote = document.getElementById('temp-order-note').value.trim();
 
-            let totalRaw = 0, totalDiff = 0;
-            tempItems.forEach(item => { totalRaw += item.tienHangGoc; totalDiff += item.chenhLech; });
+            let totalRaw = 0, totalNet = 0;
+            tempItems.forEach(item => {
+                totalRaw += item.tienHangGoc;
+                totalNet += (Number(item.giaNet) || 0) * (Number(item.qty) || 0);
+            });
             const typedName = document.getElementById('order-customer').value.trim();
             if (typedName && !sameName(typedName, tempItems[0].customer)) return alert(`Tên khách đang là "${typedName}" nhưng đơn tạm của "${tempItems[0].customer}". Sửa lại tên hoặc thêm sản phẩm để chuyển đơn.`);
             if (!checkDiscount(document.getElementById('temp-order-discount').value, totalRaw)) return;
@@ -2970,18 +3007,21 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (missing) return alert(`Sản phẩm "${missing.productName}" không còn trong kho. Hãy xóa khỏi đơn tạm.`);
             if (!checkStock(tempItems, [])) return;
             const orderCustomerId = resolveCustomerId(tempItems[0].customer, currentVisitCustomerId ?? document.getElementById('order-customer-id')?.value);
+            // CHÊNH LỆCH = (raw − CK) − net (khớp calcOrderMoney — không trừ CK vào Σ(ban−net))
+            const totalPay = Math.round((totalRaw - discount) * 100) / 100;
+            const totalDiff = Math.round((totalPay - totalNet) * 100) / 100;
             const newOrder = {
                 id: newId(), date: today, customer: tempItems[0].customer,
                 customerId: orderCustomerId || null,
                 orderNote: orderNote,
-                items: [...tempItems], discount, totalRaw, totalPay: totalRaw - discount, totalDiff: totalDiff - discount
+                items: [...tempItems], discount, totalRaw, totalPay, totalDiff
             };
+            // Trừ tồn trước khi ghi đơn; cloud từ chối sẽ rollback trong applyStockDelta
+            applyOrderStockChange(newOrder.items, -1);
             ordersData.push(newOrder);
             cleanOldOrders();
             safeSetItem('dms_orders', JSON.stringify(ordersData));
             if (window.saveOrderToCloud) window.saveOrderToCloud(newOrder);
-            // Trừ tồn kho dùng chung theo số lượng bán
-            applyOrderStockChange(newOrder.items, -1);
 
             tempItems = [];
             document.getElementById('order-customer').value = "";
@@ -3384,19 +3424,20 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 order.discount = discount;
                 order.orderNote = orderNote;
 
-                let totalRaw = 0, totalDiff = 0;
+                let totalRaw = 0, totalNet = 0;
                 editingOrderItems.forEach(it => {
                     it.customer = customer;
                     it.tienHangGoc = it.giaBan * it.qty;
                     it.chenhLech = (it.giaBan - (it.giaNet || 0)) * it.qty;
                     totalRaw += it.tienHangGoc;
-                    totalDiff += it.chenhLech;
+                    totalNet += (Number(it.giaNet) || 0) * (Number(it.qty) || 0);
                 });
                 const oldItems = window.__editOrderStockSnapshot || [];
                 order.items = JSON.parse(JSON.stringify(editingOrderItems));
                 order.totalRaw = totalRaw;
-                order.totalPay = totalRaw - discount;
-                order.totalDiff = totalDiff - discount;
+                order.totalPay = Math.round((totalRaw - discount) * 100) / 100;
+                // CHÊNH LỆCH = (raw − CK) − net
+                order.totalDiff = Math.round((order.totalPay - totalNet) * 100) / 100;
                 // Hoàn tồn cũ rồi trừ tồn mới (đơn đã sửa)
                 applyOrderStockChange(oldItems, +1, { skipRender: true });
                 applyOrderStockChange(order.items, -1);
