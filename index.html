@@ -2281,7 +2281,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             if (!(qct > 0)) return formatDisplayNum(s) + ' lẻ';
             const { thung, le } = splitStockToThungLe(s, qct);
             // Luôn dạng xT + y lẻ (thùng có thể 0 hoặc 0,5)
-            return formatDisplayNum(thung) + 'T + ' + formatDisplayNum(le) + ' lẻ';
+            return formatDisplayNum(thung) + 'T, ' + formatDisplayNum(le);
         }
         function fillStockInputsFromProduct(prod) {
             const thEl = document.getElementById('edit-prod-stock-thung');
