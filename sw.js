@@ -1,6 +1,6 @@
 /* Minimal SW: network-first for HTML, cache-first for same-origin static. */
-const CACHE = 'dms-lh-v1';
-const PRECACHE = ['./index.html', './manifest.webmanifest'];
+const CACHE = 'dms-lh-v2';
+const PRECACHE = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()).catch(() => self.skipWaiting()));
