@@ -1629,8 +1629,17 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                             <button class="btn btn-warning btn-sm icon-only-btn" id="btn-toggle-edit-mode" data-perm-write="history" onclick="toggleHistoryEditMode()" title="Bật chế độ sửa / xóa" aria-label="Bật chế độ sửa / xóa">
                                 <i data-lucide="pencil"></i>
                             </button>
+                            <button class="btn btn-secondary btn-sm icon-only-btn" id="btn-toggle-move-date" data-perm-write="history" onclick="toggleMoveDatePanel()" title="Chuyển toàn bộ đơn sang ngày khác" aria-label="Chuyển toàn bộ đơn sang ngày khác" aria-expanded="false" aria-controls="move-date-panel"><i data-lucide="calendar-sync"></i></button>
                             <button class="btn btn-success btn-sm icon-only-btn" onclick="openExportRangeModal()" title="Xuất ảnh bảng đơn hàng" aria-label="Xuất ảnh bảng đơn hàng"><i data-lucide="image-down"></i></button>
                         </div>
+                    </div>
+                    <div id="move-date-panel" data-perm-write="history" style="display:none; margin-bottom:12px; padding:12px; border:1px dashed var(--border-color); border-radius:8px; background:var(--surface-2);">
+                        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end;">
+                            <label style="flex:1 1 140px;">Từ ngày<input type="date" id="move-date-from" class="form-control" onchange="updateMoveDateInfo()"></label>
+                            <label style="flex:1 1 140px;">Sang ngày<input type="date" id="move-date-to" class="form-control" onchange="updateMoveDateInfo()"></label>
+                            <button class="btn btn-warning btn-sm" id="btn-move-date" onclick="moveOrdersToDate()">Chuyển đơn</button>
+                        </div>
+                        <div id="move-date-info" aria-live="polite" style="margin-top:8px; font-size:13px; color:var(--text-muted);"></div>
                     </div>
                     <div id="history-display-container"></div>
                 </div>
@@ -3619,6 +3628,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const canEditHist = typeof window.canEditTab !== 'function' || window.canEditTab('history');
             if (!canEditHist) isHistoryEditMode = false;
             let grandTotalPay = 0;
+            const cards = [];
             filtered.forEach((order, index) => {
                 const money = calcOrderMoney(order);
                 grandTotalPay = roundMoney(grandTotalPay + money.sellPay);
@@ -3631,21 +3641,86 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                             <button class="btn btn-danger btn-sm icon-only-btn" onclick="deleteOrder(${escJsArg(order.id)})" title="Xóa đơn hàng" aria-label="Xóa đơn hàng"><i data-lucide="trash-2"></i></button>
                         </div>`;
                 }
-                container.innerHTML += `
+                cards.push(`
                     <div class="history-card">
                         <div class="history-text-body">${generateOrderHtml(order, index)}</div>
                         ${actionsHtml}
-                    </div>`;
+                    </div>`);
             });
 
-            container.innerHTML += `
+            cards.push(`
                 <div class="history-card history-grand-total-card" style="background: var(--accent-soft); border: 1px solid var(--border-color);">
                     <div class="history-text-body history-grand-total-body" style="display: flex; justify-content: space-between; gap: 16px; align-items: center; font-weight: 700; font-size: 15px; color: var(--primary);">
                         <span>Tổng tiền phải thu (${filtered.length} đơn)</span>
                         <span>= ${formatDisplayNum(grandTotalPay)}</span>
                     </div>
-                </div>`;
+                </div>`);
+            container.innerHTML = cards.join('');
             safeCreateIcons();
+        }
+
+        // Vẽ lại mọi nơi phụ thuộc dữ liệu đơn hàng
+        function refreshOrderViews() {
+            renderHistory();
+            renderStats();
+            renderCurrentMonthDiff();
+            if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
+        }
+
+        function toggleMoveDatePanel(open) {
+            const panel = document.getElementById('move-date-panel');
+            const show = open ?? panel.style.display === 'none';
+            if (show && typeof window.canEditTab === 'function' && !window.canEditTab('history')) {
+                return alert('Tài khoản của bạn không có quyền chỉnh sửa tab này. Liên hệ quản trị viên.');
+            }
+            panel.style.display = show ? 'block' : 'none';
+            document.getElementById('btn-toggle-move-date').setAttribute('aria-expanded', String(show));
+            if (!show) return;
+            const from = document.getElementById('history-date-filter').value || localDateKey();
+            document.getElementById('move-date-from').value = from;
+            document.getElementById('move-date-to').value = from === localDateKey() ? '' : localDateKey();
+            updateMoveDateInfo();
+        }
+
+        function updateMoveDateInfo() {
+            const from = document.getElementById('move-date-from').value;
+            const to = document.getElementById('move-date-to').value;
+            const count = ordersOfDate(from).length;
+            const existing = ordersOfDate(to).length;
+            document.getElementById('btn-move-date').disabled = !count || !to || from === to;
+            document.getElementById('move-date-info').textContent = !count ? 'Ngày nguồn không có đơn nào.'
+                : !to ? `Có ${count} đơn. Chọn ngày muốn chuyển đến.`
+                : from === to ? 'Hai ngày đang trùng nhau.'
+                : `Sẽ chuyển ${count} đơn.` + (existing ? ` Ngày đến đã có ${existing} đơn, đơn chuyển sang sẽ xếp phía sau.` : '');
+        }
+
+        function moveOrdersToDate() {
+            if (typeof window.canEditTab === 'function' && !window.canEditTab('history')) {
+                return alert('Tài khoản của bạn không có quyền chỉnh sửa tab này. Liên hệ quản trị viên.');
+            }
+            const from = document.getElementById('move-date-from').value;
+            const to = document.getElementById('move-date-to').value;
+            const moving = ordersOfDate(from);
+            if (!moving.length || !to || from === to) return updateMoveDateInfo();
+            const existing = ordersOfDate(to);
+            const show = d => d.split('-').reverse().join('/');
+            let msg = `Chuyển ${moving.length} đơn từ ngày ${show(from)} sang ngày ${show(to)}?`;
+            if (existing.length) msg += `\n\nNgày ${show(to)} đã có ${existing.length} đơn. Sau khi gộp sẽ không tự tách lại được.`;
+            if (!confirm(msg)) return;
+            // Giữ nguyên thứ tự và xếp sau các đơn đã có; chỉ đổi ngày nên không đụng tồn kho
+            let lastKey = existing.reduce((max, o) => Math.max(max, orderKey(o)), 0);
+            moving.forEach(o => {
+                if (orderKey(o) <= lastKey) o.seq = lastKey + 1;
+                lastKey = orderKey(o);
+                o.date = to;
+            });
+            const persisted = safeSetItem('dms_orders', JSON.stringify(ordersData));
+            if (window.saveOrderToCloud) moving.forEach(o => window.saveOrderToCloud(o));
+            document.getElementById('history-date-filter').value = to;
+            toggleMoveDatePanel(false);
+            refreshOrderViews();
+            alert(persisted ? `Đã chuyển ${moving.length} đơn sang ngày ${show(to)}.`
+                : 'Đã chuyển trong phiên này nhưng CHƯA lưu được vào bộ nhớ thiết bị. Vui lòng giải phóng bộ nhớ.');
         }
 
         function deleteOrder(orderId) {
@@ -3658,10 +3733,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 markPendingDelete('orders', orderId);
                 safeSetItem('dms_orders', JSON.stringify(ordersData));
                 if (removed && removed.items) applyOrderStockChange(removed.items, +1); // hoàn tồn
-                renderHistory();
-                renderStats();
-                renderCurrentMonthDiff();
-                if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
+                refreshOrderViews();
                 if (window.deleteOrderFromCloud) window.deleteOrderFromCloud(orderId);
             }
         }
@@ -3952,10 +4024,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 cleanOldOrders();
                 const persisted = safeSetItem('dms_orders', JSON.stringify(ordersData));
                 closeEditOrderModal();
-                renderHistory();
-                renderStats();
-                renderCurrentMonthDiff();
-                if (document.getElementById('tab-dashboard').classList.contains('active')) renderDashboard();
+                refreshOrderViews();
                 if (window.saveOrderToCloud) new Set([order, ...moved]).forEach(o => window.saveOrderToCloud(o));
                 if (persisted) alert("Đã cập nhật đơn hàng thành công!");
                 else alert("Đơn hàng đã sửa trong phiên này nhưng CHƯA lưu được vào bộ nhớ thiết bị. Vui lòng giải phóng bộ nhớ rồi lưu lại.");
