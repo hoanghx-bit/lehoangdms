@@ -2116,7 +2116,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             } catch (e) { alert('Không kiểm tra được khách trên cloud. Hãy thử lại khi có mạng.'); }
         }
         function openHolidayModal() {
-            const sel = document.getElementById('hol-year'), now = new Date().getFullYear();
+            const sel = document.getElementById('hol-year'), now = vietnamDateParts().year;
             const cur = Number((document.getElementById('dashboard-month').value || '').slice(0, 4)) || now;
             sel.innerHTML = [...new Set([cur, now - 1, now, now + 1, now + 2])].sort().map(y => `<option>${y}</option>`).join('');
             sel.value = cur;
@@ -2156,12 +2156,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         }
 
         function getHolidaysInRange(fromDate, toDate) {
+            const f = asCalendarDate(fromDate), t = asCalendarDate(toDate);
             const all = [];
-            for (let y = new Date(fromDate).getFullYear(); y <= new Date(toDate).getFullYear(); y++) all.push(...holidaysOfYear(y));
+            for (let y = f.getFullYear(); y <= t.getFullYear(); y++) all.push(...holidaysOfYear(y));
             return all.filter(h => {
-                const hDate = new Date(h + 'T00:00:00');
-                const f = new Date(fromDate); f.setHours(0,0,0,0);
-                const t = new Date(toDate); t.setHours(0,0,0,0);
+                const hDate = asCalendarDate(h);
                 return hDate >= f && hDate <= t && hDate.getDay() !== 0;
             });
         }
@@ -2701,8 +2700,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             document.getElementById('history-date-filter').value = today;
             document.getElementById('stats-date').value = today;
 
-            const now = new Date();
-            const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const now = vietnamDateParts();
+            const currentMonth = `${now.year}-${String(now.month).padStart(2, '0')}`;
             document.getElementById('month-diff-selector').value = currentMonth;
             document.getElementById('dashboard-month').value = currentMonth;
 
@@ -3451,10 +3450,24 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             };
             // Trừ tồn trước khi ghi đơn; cloud từ chối sẽ rollback trong applyStockDelta
             applyOrderStockChange(newOrder.items, -1);
+            const ordersBeforeSave = JSON.stringify(ordersData);
             ordersData.push(newOrder);
             cleanOldOrders();
-            safeSetItem('dms_orders', JSON.stringify(ordersData));
-            if (window.saveOrderToCloud) window.saveOrderToCloud(newOrder);
+            const orderPersisted = safeSetItem('dms_orders', JSON.stringify(ordersData));
+            if (!orderPersisted) {
+                ordersData = JSON.parse(ordersBeforeSave);
+                // Khôi phục cả bản dự phòng trong bộ nhớ phiên nếu localStorage đang lỗi.
+                safeSetItem('dms_orders', ordersBeforeSave);
+                // Hoàn lại tồn cục bộ vì đơn chưa được lưu bền vững trên thiết bị.
+                applyOrderStockChange(newOrder.items, 1);
+                alert('Không thể lưu đơn vào bộ nhớ thiết bị. Đơn tạm vẫn được giữ nguyên; vui lòng giải phóng dung lượng rồi thử lại.');
+                return;
+            }
+            if (window.saveOrderToCloud) {
+                Promise.resolve(window.saveOrderToCloud(newOrder)).then(result => {
+                    if (result === false) console.warn('Đơn đã lưu trên thiết bị nhưng Firestore chưa xác nhận:', newOrder.id);
+                }).catch(error => console.error('Lỗi đồng bộ đơn hàng:', error));
+            }
 
             tempItems = [];
             document.getElementById('order-customer').value = "";
@@ -4046,6 +4059,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 const rect = targetEl.getBoundingClientRect();
                 const captureW = Math.ceil(Math.max(rect.width, targetEl.scrollWidth, targetEl.offsetWidth));
                 const captureH = Math.ceil(Math.max(rect.height, targetEl.scrollHeight, targetEl.offsetHeight));
+                const scale = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+                const pixelCount = captureW * captureH * scale * scale;
+                if (captureW > 16000 || captureH > 16000 || pixelCount > 64000000) {
+                    throw new Error('Bảng xuất quá lớn; hãy chia nhỏ khoảng đơn rồi xuất lại.');
+                }
                 const canvas = await html2canvas(targetEl, {
                     backgroundColor: '#ffffff',
                     onclone: (clonedDoc) => {
@@ -4054,7 +4072,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                         clonedDoc.documentElement.style.colorScheme = 'light';
                         clonedDoc.body.style.background = '#ffffff';
                     },
-                    scale: Math.max(2, window.devicePixelRatio || 1),
+                    scale,
                     useCORS: true,
                     logging: false,
                     width: captureW,
@@ -4074,7 +4092,9 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
                 setTimeout(() => URL.revokeObjectURL(url), 1500);
             } catch (error) {
                 console.error('Image export error:', error);
-                alert('Xuất hình ảnh không thành công. Vui lòng thử lại.');
+                alert((error && error.message && /quá lớn/.test(error.message))
+                    ? error.message
+                    : 'Xuất hình ảnh không thành công. Vui lòng thử lại.');
             } finally {
                 stage.remove();
             }
@@ -4163,8 +4183,11 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             });
             raw = roundMoney(raw);
             net = roundMoney(net);
-            let discount = Number(order && order.discount);
-            if (!Number.isFinite(discount) || discount === 0) {
+            // 0 là giá trị chiết khấu hợp lệ; chỉ fallback dữ liệu dòng hàng khi đơn cũ
+            // thực sự không có trường discount (null/undefined/không phải số).
+            const hasOrderDiscount = !!order && order.discount !== undefined && order.discount !== null && order.discount !== '';
+            let discount = hasOrderDiscount ? Number(order.discount) : NaN;
+            if (!Number.isFinite(discount)) {
                 discount = items.reduce((s, i) => s + (Number(i && i.discount) || 0), 0);
             }
             if (!Number.isFinite(discount) || discount < 0) discount = 0;
@@ -4178,8 +4201,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function renderCurrentMonthDiff() {
             let monthKey = document.getElementById('month-diff-selector').value;
             if (!monthKey) {
-                const now = new Date();
-                monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                const now = vietnamDateParts();
+                monthKey = `${now.year}-${String(now.month).padStart(2, '0')}`;
                 document.getElementById('month-diff-selector').value = monthKey;
             }
             const [year, month] = monthKey.split('-');
@@ -4382,11 +4405,18 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             return Math.round(totalNet * 100) / 100;
         }
 
+        function asCalendarDate(value) {
+            if (typeof value === 'string') {
+                const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+            }
+            const d = value instanceof Date ? value : new Date(value);
+            return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+        }
         function countWorkingDays(fromDate, toDate) {
-            if (fromDate > toDate) return 0;
+            const d = asCalendarDate(fromDate), end = asCalendarDate(toDate);
+            if (d > end) return 0;
             let count = 0;
-            const d = new Date(fromDate); d.setHours(0, 0, 0, 0);
-            const end = new Date(toDate); end.setHours(0, 0, 0, 0);
             while (d <= end) {
                 if (d.getDay() !== 0) count++;
                 d.setDate(d.getDate() + 1);
@@ -4398,7 +4428,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const [year, month] = monthKey.split('-').map(Number);
             const firstDay = new Date(year, month - 1, 1);
             const lastDay = new Date(year, month, 0);
-            const today = new Date();
+            const today = vietnamDateObject();
             today.setHours(0, 0, 0, 0);
 
             const totalWorkingRaw = countWorkingDays(firstDay, lastDay);
@@ -4510,8 +4540,8 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function renderDashboard() {
             let monthKey = document.getElementById('dashboard-month').value;
             if (!monthKey) {
-                const now = new Date();
-                monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                const now = vietnamDateParts();
+                monthKey = `${now.year}-${String(now.month).padStart(2, '0')}`;
                 document.getElementById('dashboard-month').value = monthKey;
             }
 
@@ -4638,8 +4668,23 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
         function customerIdOf(c) { return c?.id ?? c?.customerId ?? c?.customer_id ?? c?._firestoreDocId ?? c?.uid ?? null; }
         let currentPosition = null;
         let currentVisitCustomerId = null;
+        // Ngày nghiệp vụ luôn theo múi giờ Việt Nam, không phụ thuộc múi giờ thiết bị.
+        function vietnamDateParts(date = new Date()) {
+            const parts = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+            }).formatToParts(date);
+            const out = {};
+            parts.forEach(p => { if (p.type !== 'literal') out[p.type] = Number(p.value); });
+            return out;
+        }
+        function vietnamDateObject(date = new Date()) {
+            const p = vietnamDateParts(date);
+            return new Date(p.year, p.month - 1, p.day, p.hour || 0, p.minute || 0, p.second || 0);
+        }
         function localDateKey(date = new Date()) {
-            return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+            const p = vietnamDateParts(date);
+            return `${p.year}-${String(p.month).padStart(2,'0')}-${String(p.day).padStart(2,'0')}`;
         }
         function getCustomerVisitStatus() {
             try { return JSON.parse(safeGetItem('dms_customer_visit_status') || '{}') || {}; }
@@ -4834,7 +4879,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             }, {enableHighAccuracy:true, maximumAge:10000, timeout:20000});
         }
         function weekdayForCustomerFilter(value) {
-            if (value === 'today') { const d = new Date().getDay(); return d; }
+            if (value === 'today') { const d = vietnamDateObject().getDay(); return d; }
             return Number(value);
         }
         function normalizedCustomerDay(c) {
@@ -4853,7 +4898,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             return Number(day);
         }
         function isSundayAutoFilter(filterValue) {
-            return (filterValue === 'today' || filterValue === 0 || filterValue === '0') && new Date().getDay() === 0;
+            return (filterValue === 'today' || filterValue === 0 || filterValue === '0') && vietnamDateObject().getDay() === 0;
         }
         function customerRowsForFilter(filterValue) {
             const day = weekdayForCustomerFilter(filterValue);
@@ -4988,7 +5033,7 @@ html[data-theme=dark] .theme-switch .ts-knob{transform:translateX(26px)}
             const dayBoxes=[...document.querySelectorAll('#order-customer-filter-panel .order-route-day')];
             const dayPanel=document.getElementById('order-customer-filter-panel');
             if(dayBoxes.length && dayPanel && dayPanel.dataset.daysInitialized!=='1') {
-                const todayDay=(new Date().getDay()+6)%7;
+                const todayDay=(vietnamDateObject().getDay()+6)%7;
                 const todayRoute=todayDay===6?null:todayDay+1;
                 const defaultBox=dayBoxes.find(x=>Number(x.value)===todayRoute);
                 if(defaultBox) defaultBox.checked=true;
@@ -5403,7 +5448,12 @@ body.sidebar-collapsed .side-user .theme-switch{transform:scale(.8);margin:0 -8p
   const bkStrip = d => { const o = {}; Object.keys(d).forEach(k => { if(BK_META.indexOf(k) < 0) o[k] = d[k]; }); return o; };
   const bkStable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x)) ? Object.keys(x).sort().reduce((a, key) => { a[key] = x[key]; return a; }, {}) : x);
   const pad2 = n => String(n).padStart(2, '0');
-  function fmtDT(v){ const d = new Date(v); if(isNaN(d.getTime())) return '--'; return pad2(d.getDate()) + '/' + pad2(d.getMonth()+1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function fmtDT(v){
+    const d = new Date(v); if(isNaN(d.getTime())) return '--';
+    const p = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(d);
+    const x={}; p.forEach(z=>{if(z.type!=='literal')x[z.type]=z.value;});
+    return x.day+'/'+x.month+'/'+x.year+' '+x.hour+':'+x.minute;
+  }
   function currentEmail(){ const api = window.dmsAuthApi; const u = api && api.auth && api.auth.currentUser; return (u && u.email) || ''; }
   function curData(){
     const L = a => Array.isArray(a) ? a.filter(x => x && typeof x === 'object') : [];
